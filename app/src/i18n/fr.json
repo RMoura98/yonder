@@ -551,6 +551,6 @@
   "Update with <code>{cmd}</code>.": "Mettez à jour avec <code>{cmd}</code>.",
   "Downloading…": "Téléchargement…",
   "Downloading… {p}%": "Téléchargement… {p} %",
-  "Restarting…": "Redémarrage…",
-  "Couldn't update: {e}": "Mise à jour impossible : {e}"
+  "Couldn't update: {e}": "Mise à jour impossible : {e}",
+  "Installing…": "Installation…"
 }

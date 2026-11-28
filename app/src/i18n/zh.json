@@ -551,6 +551,6 @@
   "Update with <code>{cmd}</code>.": "使用 <code>{cmd}</code> 更新。",
   "Downloading…": "正在下载…",
   "Downloading… {p}%": "正在下载… {p}%",
-  "Restarting…": "正在重启…",
-  "Couldn't update: {e}": "无法更新：{e}"
+  "Couldn't update: {e}": "无法更新：{e}",
+  "Installing…": "正在安装…"
 }

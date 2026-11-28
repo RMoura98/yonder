@@ -1588,13 +1588,20 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     log_info!("in-app update: downloading v{}", update.version);
     let mut done: u64 = 0;
     let progress = app.clone();
+    let installing = app.clone();
     update
         .download_and_install(
             move |chunk, total| {
                 done += chunk as u64;
                 let _ = progress.emit_to("settings", "update-progress", (done, total));
             },
-            || {},
+            move || {
+                // On Windows the installer quits Yonder without RunEvent::Exit, so do the
+                // exit-time work now: keep today's stats and state, put the screen colours back.
+                evening_restore(&installing);
+                save_state(&installing);
+                let _ = installing.emit_to("settings", "update-installing", ());
+            },
         )
         .await
         .map_err(|e| fail("download or install", e.to_string()))?;

@@ -551,6 +551,6 @@
   "Update with <code>{cmd}</code>.": "<code>{cmd}</code> でアップデートしてください。",
   "Downloading…": "ダウンロード中…",
   "Downloading… {p}%": "ダウンロード中… {p}%",
-  "Restarting…": "再起動中…",
-  "Couldn't update: {e}": "アップデートできませんでした: {e}"
+  "Couldn't update: {e}": "アップデートできませんでした: {e}",
+  "Installing…": "インストール中…"
 }

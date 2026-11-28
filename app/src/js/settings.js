@@ -1125,6 +1125,7 @@ function renderUpdate(u) {
   if (!u) return;
   $("#sideUpdate span").textContent = t("Yonder {v} is available", { v: "v" + u.version });
   $("#updTitle").textContent = t("Yonder {v} is available", { v: "v" + u.version });
+  if (installingUpdate) return; // a download is running: leave its buttons and progress alone
   const get = $("#updGet");
   get.disabled = false;
   $("#updSkip").disabled = false;
@@ -1148,22 +1149,29 @@ function renderUpdate(u) {
   $("#updStatus").textContent = t("Version {v} is available.", { v: u.version });
 }
 
+let installingUpdate = false;
 async function installUpdate(u) {
-  const get = $("#updGet"), skip = $("#updSkip");
-  get.disabled = skip.disabled = true;
+  const get = $("#updGet"), skip = $("#updSkip"), check = $("#updCheck");
+  installingUpdate = true;
+  get.disabled = skip.disabled = check.disabled = true;
   get.textContent = t("Downloading…");
-  const unlisten = await listen("update-progress", ([done, total]) => {
+  const offProgress = await listen("update-progress", ([done, total]) => {
     if (total) get.textContent = t("Downloading… {p}%", { p: Math.min(100, Math.floor((done * 100) / total)) });
   });
+  // downloaded and verified: the installer runs, then Yonder restarts (install_update never returns)
+  const offInstalling = await listen("update-installing", () => (get.textContent = t("Installing…")));
   try {
-    await invoke("install_update"); // restarts the app on success
-    get.textContent = t("Restarting…");
+    await invoke("install_update");
   } catch (e) {
-    toast(t("Couldn't update: {e}", { e }));
-    get.disabled = skip.disabled = false;
+    const msg = t("Couldn't update: {e}", { e });
+    toast(msg);
+    $("#updStatus").textContent = msg; // stays readable after the toast fades
+    installingUpdate = false;
+    get.disabled = skip.disabled = check.disabled = false;
     get.textContent = t("Update now");
   } finally {
-    unlisten?.();
+    offProgress?.();
+    offInstalling?.();
   }
 }
 

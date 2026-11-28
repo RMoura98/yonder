@@ -551,6 +551,6 @@
   "Update with <code>{cmd}</code>.": "Atualiza com <code>{cmd}</code>.",
   "Downloading…": "A descarregar…",
   "Downloading… {p}%": "A descarregar… {p}%",
-  "Restarting…": "A reiniciar…",
-  "Couldn't update: {e}": "Não foi possível atualizar: {e}"
+  "Couldn't update: {e}": "Não foi possível atualizar: {e}",
+  "Installing…": "A instalar…"
 }
