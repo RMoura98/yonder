@@ -1125,17 +1125,46 @@ function renderUpdate(u) {
   if (!u) return;
   $("#sideUpdate span").textContent = t("Yonder {v} is available", { v: "v" + u.version });
   $("#updTitle").textContent = t("Yonder {v} is available", { v: "v" + u.version });
-  // our own trusted markup (contains a <code> tag)
-  $("#updHint").innerHTML =
-    platform === "macos"
-      ? t("Installed with Homebrew? Run <code>brew upgrade --cask yonder</code>. Otherwise download the new .dmg.")
+  const get = $("#updGet");
+  get.disabled = false;
+  $("#updSkip").disabled = false;
+  if (u.in_app) {
+    // installed by our own installer, .dmg or AppImage: download, install, restart
+    $("#updHint").textContent = t("Yonder downloads it, installs it and restarts.");
+    get.textContent = t("Update now");
+    get.onclick = () => installUpdate(u);
+  } else {
+    // a package manager owns this install: show its command (escaped into our own <code> markup)
+    $("#updHint").innerHTML = u.command
+      ? t("Update with <code>{cmd}</code>.", { cmd: esc(u.command) })
       : esc(t("Download the new installer from the release page."));
-  $("#updGet").onclick = () => invoke("open_url", { url: u.url });
+    get.textContent = t("Download");
+    get.onclick = () => invoke("open_url", { url: u.url });
+  }
   $("#updSkip").onclick = async () => {
     await invoke("skip_update", { version: u.version });
     $("#updStatus").textContent = t("Skipped v{v}. You'll hear about the next one.", { v: u.version });
   };
   $("#updStatus").textContent = t("Version {v} is available.", { v: u.version });
+}
+
+async function installUpdate(u) {
+  const get = $("#updGet"), skip = $("#updSkip");
+  get.disabled = skip.disabled = true;
+  get.textContent = t("Downloading…");
+  const unlisten = await listen("update-progress", ([done, total]) => {
+    if (total) get.textContent = t("Downloading… {p}%", { p: Math.min(100, Math.floor((done * 100) / total)) });
+  });
+  try {
+    await invoke("install_update"); // restarts the app on success
+    get.textContent = t("Restarting…");
+  } catch (e) {
+    toast(t("Couldn't update: {e}", { e }));
+    get.disabled = skip.disabled = false;
+    get.textContent = t("Update now");
+  } finally {
+    unlisten?.();
+  }
 }
 
 let updateListener; // attached once; renderUpdate always works on the current markup

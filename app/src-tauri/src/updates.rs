@@ -12,6 +12,44 @@ pub struct UpdateInfo {
     pub version: String,
     /// Release page with the installers and notes.
     pub url: String,
+    /// Yonder can download and install it itself (see [`install_kind`]).
+    pub in_app: bool,
+    /// The package manager's update command when one owns this install.
+    pub command: Option<String>,
+}
+
+/// How this copy was installed, as far as updating goes: `(in_app, command)`.
+/// In-app updates only replace what Yonder's own installer, .dmg or AppImage put
+/// there; a package manager's install is left to it (Homebrew, Scoop, Flatpak get
+/// their command; apt, AUR, .deb/.rpm, the MSI and the portable zip get the release page).
+pub fn install_kind() -> (bool, Option<String>) {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let uninstaller = exe.parent().map_or(false, |d| d.join("uninstall.exe").exists());
+    let caskroom = ["/opt/homebrew/Caskroom/yonder", "/usr/local/Caskroom/yonder"]
+        .iter()
+        .any(|p| std::path::Path::new(p).exists());
+    classify(
+        std::env::consts::OS,
+        &exe.to_string_lossy(),
+        uninstaller,
+        caskroom,
+        std::env::var_os("APPIMAGE").is_some(),
+        std::env::var_os("FLATPAK_ID").is_some(),
+    )
+}
+
+fn classify(os: &str, exe: &str, uninstaller: bool, caskroom: bool, appimage: bool, flatpak: bool) -> (bool, Option<String>) {
+    let cmd = |c: &str| (false, Some(c.to_string()));
+    match os {
+        "windows" if exe.to_lowercase().contains("\\scoop\\") => cmd("scoop update yonder"),
+        // NSIS leaves uninstall.exe beside yonder.exe; the MSI and the portable zip don't
+        "windows" => (uninstaller, None),
+        "macos" if caskroom => cmd("brew upgrade --cask yonder"),
+        "macos" => (exe.contains(".app/Contents/MacOS/"), None),
+        "linux" if flatpak => cmd("flatpak update io.github.rmoura98.yonder"),
+        "linux" => (appimage, None),
+        _ => (false, None),
+    }
 }
 
 /// Parses "v1.2.3", "1.2.3" or "1.2" into comparable numbers; ignores pre-release suffixes.
@@ -57,15 +95,35 @@ pub fn fetch_latest(current: &str) -> Result<Option<UpdateInfo>, String> {
     if tag.is_empty() || !is_newer(tag, current) {
         return Ok(None);
     }
+    let (in_app, command) = install_kind();
     Ok(Some(UpdateInfo {
         version: tag.trim_start_matches(['v', 'V']).to_string(),
         url: url.to_string(),
+        in_app,
+        command,
     }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_newer;
+    use super::{classify, is_newer};
+
+    #[test]
+    fn only_our_own_installs_update_in_app() {
+        let win = "C:\\Users\\a\\AppData\\Local\\Yonder\\yonder.exe";
+        assert_eq!(classify("windows", win, true, false, false, false), (true, None));
+        // MSI or portable zip: no uninstall.exe beside it
+        assert_eq!(classify("windows", win, false, false, false, false), (false, None));
+        let scoop = "C:\\Users\\a\\scoop\\apps\\yonder\\current\\yonder.exe";
+        assert_eq!(classify("windows", scoop, true, false, false, false).1.as_deref(), Some("scoop update yonder"));
+        let mac = "/Applications/Yonder.app/Contents/MacOS/yonder";
+        assert_eq!(classify("macos", mac, false, false, false, false), (true, None));
+        assert_eq!(classify("macos", mac, false, true, false, false).1.as_deref(), Some("brew upgrade --cask yonder"));
+        assert_eq!(classify("linux", "/tmp/.mount_x/usr/bin/yonder", false, false, true, false), (true, None));
+        assert!(classify("linux", "/app/bin/yonder", false, false, false, true).1.unwrap().starts_with("flatpak update"));
+        // .deb / .rpm / AUR
+        assert_eq!(classify("linux", "/usr/bin/yonder", false, false, false, false), (false, None));
+    }
 
     #[test]
     fn compares_versions_numerically() {
