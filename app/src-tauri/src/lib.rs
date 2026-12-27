@@ -877,7 +877,7 @@ fn register_shortcuts(app: &AppHandle) {
         let res = gs.on_shortcut(accel.trim(), move |app, _s, ev| {
             if ev.state == ShortcutState::Pressed {
                 log_debug!("shortcut pressed: {action}");
-                run_action(app, action, None);
+                spawn_action(app, action, None);
             }
         });
         if let Err(e) = res {
@@ -891,6 +891,16 @@ fn register_shortcuts(app: &AppHandle) {
 }
 
 // =================================================================== actions
+
+/// Runs an action on a thread of its own. Tray menu, shortcut, link and second-launch
+/// handlers are called on the event loop, and on Windows building a webview window there
+/// can deadlock (WebView2 waits on the very loop that is blocked): "Take a break now"
+/// from the tray could hang Yonder while opening the break overlay (#53). The commands
+/// from the pages are `async` for the same reason.
+fn spawn_action(app: &AppHandle, name: &str, arg: Option<i64>) {
+    let (app, name) = (app.clone(), name.to_string());
+    std::thread::spawn(move || run_action(&app, &name, arg));
+}
 
 fn run_action(app: &AppHandle, name: &str, arg: Option<i64>) {
     match name {
@@ -1420,10 +1430,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, ev| {
             let id = ev.id().as_ref();
             match id {
-                "pause_30" => run_action(app, "pause", Some(30)),
-                "pause_60" => run_action(app, "pause", Some(60)),
-                "pause_120" => run_action(app, "pause", Some(120)),
-                "pause_forever" => run_action(app, "pause", None),
+                "pause_30" => spawn_action(app, "pause", Some(30)),
+                "pause_60" => spawn_action(app, "pause", Some(60)),
+                "pause_120" => spawn_action(app, "pause", Some(120)),
+                "pause_forever" => spawn_action(app, "pause", None),
                 "show_status" => {
                     let app = app.clone();
                     std::thread::spawn(move || show_popover(&app, None));
@@ -1433,10 +1443,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     let url = state(app).update.lock().unwrap().as_ref().filter(|u| !u.in_app).map(|u| u.url.clone());
                     match url {
                         Some(u) => platform::open_url(&u),
-                        None => open_settings(app),
+                        None => spawn_action(app, "open_settings", None),
                     }
                 }
-                other => run_action(app, other, None),
+                other => spawn_action(app, other, None),
             }
         })
         .build(app)?;
@@ -1975,7 +1985,9 @@ fn setup_deep_links(app: &AppHandle) {
     }
     let handle = app.clone();
     links.on_open_url(move |ev| {
-        run_links(&handle, ev.urls().iter().map(|u| u.to_string()).collect());
+        // off the event loop, like the tray menu (see spawn_action)
+        let (app, urls) = (handle.clone(), ev.urls().iter().map(|u| u.to_string()).collect());
+        std::thread::spawn(move || run_links(&app, urls));
     });
     // macOS delivers the link that launched the app as an event; others pass it as an argument.
     #[cfg(target_os = "macos")]
@@ -1994,12 +2006,16 @@ pub fn run() {
             if parsed.verbose {
                 logger::set_verbose(true);
             }
-            if parsed.is_request() {
-                run_commands(app, "command-line", &parsed);
-            } else {
-                log_debug!("second launch without commands: opening settings");
-                open_settings(app);
-            }
+            // off the event loop, like the tray menu (see spawn_action)
+            let app = app.clone();
+            std::thread::spawn(move || {
+                if parsed.is_request() {
+                    run_commands(&app, "command-line", &parsed);
+                } else {
+                    log_debug!("second launch without commands: opening settings");
+                    open_settings(&app);
+                }
+            });
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
