@@ -1,6 +1,6 @@
 cask "yonder" do
-  version "1.0.13"
-  sha256 "4eee5c264e78ee348df272d5d15d11c5c4cad47387a7bfaf992df91d9445aec2"
+  version "1.0.14"
+  sha256 "366f4a03c412b7f5907208daa33279dffebb1fda24ce2189e84f860ec11292e8"
 
   url "https://github.com/RMoura98/yonder/releases/download/v#{version}/Yonder_#{version}_universal.dmg"
   name "Yonder"
