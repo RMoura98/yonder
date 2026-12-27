@@ -917,6 +917,11 @@ fn off_event_loop(job: impl FnOnce() + Send + 'static) {
 
 fn spawn_action(app: &AppHandle, name: &str, arg: Option<i64>) {
     let (app, name) = (app.clone(), name.to_string());
+    if name == "quit" {
+        // never stuck behind a job that hangs (a break window that won't open, say)
+        std::thread::spawn(move || run_action(&app, &name, arg));
+        return;
+    }
     off_event_loop(move || run_action(&app, &name, arg));
 }
 
