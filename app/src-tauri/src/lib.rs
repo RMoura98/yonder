@@ -892,14 +892,32 @@ fn register_shortcuts(app: &AppHandle) {
 
 // =================================================================== actions
 
-/// Runs an action on a thread of its own. Tray menu, shortcut, link and second-launch
-/// handlers are called on the event loop, and on Windows building a webview window there
-/// can deadlock (WebView2 waits on the very loop that is blocked): "Take a break now"
-/// from the tray could hang Yonder while opening the break overlay (#53). The commands
-/// from the pages are `async` for the same reason.
+/// Runs work from the tray menu, shortcuts, links and second launches on one worker
+/// thread instead of the event loop. Those handlers are called on the event loop, and on
+/// Windows building a webview window there can deadlock (WebView2 waits on the very loop
+/// that is blocked): "Take a break now" from the tray could hang Yonder while opening the
+/// break overlay (#53). The commands from the pages are `async` for the same reason.
+/// A single thread keeps the jobs in the order they came, so a quick "take a break" then
+/// "skip" can't finish the other way round.
+fn off_event_loop(job: impl FnOnce() + Send + 'static) {
+    type Job = Box<dyn FnOnce() + Send>;
+    static QUEUE: std::sync::OnceLock<std::sync::mpsc::Sender<Job>> = std::sync::OnceLock::new();
+    let tx = QUEUE.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        std::thread::spawn(move || {
+            for job in rx {
+                // a panicking job is logged by the panic hook; the queue keeps running
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            }
+        });
+        tx
+    });
+    let _ = tx.send(Box::new(job));
+}
+
 fn spawn_action(app: &AppHandle, name: &str, arg: Option<i64>) {
     let (app, name) = (app.clone(), name.to_string());
-    std::thread::spawn(move || run_action(&app, &name, arg));
+    off_event_loop(move || run_action(&app, &name, arg));
 }
 
 fn run_action(app: &AppHandle, name: &str, arg: Option<i64>) {
@@ -1987,7 +2005,7 @@ fn setup_deep_links(app: &AppHandle) {
     links.on_open_url(move |ev| {
         // off the event loop, like the tray menu (see spawn_action)
         let (app, urls) = (handle.clone(), ev.urls().iter().map(|u| u.to_string()).collect());
-        std::thread::spawn(move || run_links(&app, urls));
+        off_event_loop(move || run_links(&app, urls));
     });
     // macOS delivers the link that launched the app as an event; others pass it as an argument.
     #[cfg(target_os = "macos")]
@@ -2008,7 +2026,7 @@ pub fn run() {
             }
             // off the event loop, like the tray menu (see spawn_action)
             let app = app.clone();
-            std::thread::spawn(move || {
+            off_event_loop(move || {
                 if parsed.is_request() {
                     run_commands(&app, "command-line", &parsed);
                 } else {
