@@ -20,6 +20,8 @@ const END_EARLY_FRACTION: f64 = 0.7;
 #[derive(Debug, Clone)]
 pub enum Effect {
     ShowPrebreak,
+    /// The heads-up card on top of a fullscreen app (closed by `HidePrebreak` too).
+    ShowAlert,
     HidePrebreak,
     StartBreak,
     EndBreak { delay_ms: u64 },
@@ -131,6 +133,8 @@ pub struct Engine {
     pub short_count: u32,
     pub snooze_secs: u64,
     pub prebreak_shown: bool,
+    /// The heads-up on screen is the fullscreen alert.
+    pub alert_shown: bool,
     pub pause: Option<Option<i64>>,
     pub brk: Option<BreakInfo>,
     pub smart_reason: Option<String>,
@@ -492,6 +496,13 @@ impl Core {
             }
         }
 
+        // Once the fullscreen alert is up its countdown is a promise: leaving the app (or
+        // the card itself making the app look less than fullscreen) must not turn it into a
+        // cool-down hold. Another reason, such as a call, still holds the break.
+        if self.e.alert_shown && !self.e.smart_live {
+            self.e.smart_reason = None;
+        }
+
         // Breaks always run down, whatever else happens.
         if let Some(b) = &mut self.e.brk {
             b.elapsed_secs += 1;
@@ -579,7 +590,20 @@ impl Core {
         let (rem, focus_next) = self.next_break();
         let span = if focus_next { self.focus_work_secs() } else { self.interval_secs() };
         let fs_action = self.fullscreen_action();
-        if fs_action == Some("show") {
+        if fs_action == Some("alert") {
+            // Not held: the card below gives fair warning, then the break starts.
+            if self.e.prebreak_shown && !self.e.alert_shown {
+                self.hide_prebreak(&mut fx); // the normal heads-up; the card takes over
+            }
+            let lead = self.settings.smart.fullscreen_alert_secs.max(1) as u64;
+            if !self.e.alert_shown && rem <= lead as i64 {
+                // Already (nearly) due, e.g. a call just ended: still give the full warning.
+                self.rewind_to(lead);
+                self.e.prebreak_shown = true;
+                self.e.alert_shown = true;
+                fx.push(Effect::ShowAlert);
+            }
+        } else if fs_action == Some("show") {
             // Fullscreen app, but the user chose to be interrupted anyway: carry on as if
             // smart pause were off for breaks (wellness reminders are still held).
         } else if matches!(fs_action, Some("notify" | "skip")) {
@@ -601,10 +625,7 @@ impl Core {
                 self.e.hold_overdue = true;
                 let lead = self.settings.prebreak_secs as u64;
                 if self.settings.prebreak_enabled && lead > 0 && span > lead {
-                    match &mut self.e.focus {
-                        Some(f) if focus_next => f.work_elapsed = span - lead,
-                        _ => self.e.work_secs = span - lead,
-                    }
+                    self.rewind_to(lead);
                 }
             } else {
                 self.hide_prebreak(&mut fx);
@@ -612,10 +633,11 @@ impl Core {
             }
         }
 
-        // (the hold above may have rewound the countdown)
+        // (the hold or the alert above may have rewound the countdown)
         let rem = self.next_break().0;
         let lead = self.settings.prebreak_secs as u64;
         if self.settings.prebreak_enabled
+            && self.fullscreen_action() != Some("alert")
             && !self.e.prebreak_shown
             && lead > 0
             && span > lead
@@ -630,6 +652,7 @@ impl Core {
             // keys never stop, so typing would only hold it up again.
             if self.settings.wait_while_typing
                 && !self.e.hold_overdue
+                && !self.e.alert_shown
                 && idle < 2
                 && self.e.typing_wait < MAX_TYPING_WAIT
             {
@@ -721,7 +744,7 @@ impl Core {
             return None;
         }
         match self.settings.smart.fullscreen_action.as_str() {
-            a @ ("notify" | "skip" | "show") => Some(a),
+            a @ ("notify" | "alert" | "skip" | "show") => Some(a),
             _ => None,
         }
     }
@@ -757,6 +780,16 @@ impl Core {
         }
     }
 
+    /// Sets the countdown so the next break is `secs` away.
+    fn rewind_to(&mut self, secs: u64) {
+        let (_, focus_next) = self.next_break();
+        let span = if focus_next { self.focus_work_secs() } else { self.interval_secs() };
+        match &mut self.e.focus {
+            Some(f) if focus_next => f.work_elapsed = span.saturating_sub(secs),
+            _ => self.e.work_secs = span.saturating_sub(secs),
+        }
+    }
+
     fn reset_hold(&mut self) {
         self.e.held_secs = 0;
         self.e.hold_overdue = false;
@@ -765,6 +798,7 @@ impl Core {
     fn hide_prebreak(&mut self, fx: &mut Vec<Effect>) {
         if self.e.prebreak_shown {
             self.e.prebreak_shown = false;
+            self.e.alert_shown = false;
             fx.push(Effect::HidePrebreak);
         }
     }
@@ -826,6 +860,7 @@ impl Core {
         }
         if self.e.prebreak_shown {
             self.e.prebreak_shown = false;
+            self.e.alert_shown = false;
             fx.push(Effect::HidePrebreak);
         }
         let message = self.next_message();
@@ -869,6 +904,7 @@ impl Core {
             self.e.snooze_secs = 0;
         }
         self.e.prebreak_shown = false;
+        self.e.alert_shown = false;
         self.e.typing_wait = 0;
         self.reset_hold();
         {
@@ -968,13 +1004,14 @@ impl Core {
 
     pub fn snooze(&mut self, mins: u32) -> Vec<Effect> {
         let mut fx = Vec::new();
-        if self.settings.skip_difficulty == "hardcore" {
+        if self.settings.skip_difficulty == "hardcore" || self.e.brk.is_some() {
             return fx;
         }
         if self.next_break().1 {
             let total = self.focus_work_secs();
             if let Some(f) = &mut self.e.focus {
-                f.work_elapsed = total.saturating_sub(mins as u64 * 60);
+                // never sooner than it already was (the shortcut works at any time)
+                f.work_elapsed = f.work_elapsed.min(total.saturating_sub(mins as u64 * 60));
             }
             self.reset_hold();
             self.hide_prebreak(&mut fx);

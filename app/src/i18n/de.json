@@ -552,5 +552,13 @@
   "Downloading…": "Wird geladen…",
   "Downloading… {p}%": "Wird geladen… {p} %",
   "Couldn't update: {e}": "Aktualisierung fehlgeschlagen: {e}",
-  "Installing…": "Wird installiert…"
+  "Installing…": "Wird installiert…",
+  "Warn me first, then start the break": "Erst warnen, dann Pause starten",
+  "Show the warning": "Warnung anzeigen",
+  "A card on top of the app, with snooze and skip. If a game hides your mouse, set shortcuts for both in Keyboard Shortcuts.": "Eine Karte über der App, mit Verschieben und Überspringen. Wenn ein Spiel die Maus ausblendet, lege für beides Tastenkürzel fest.",
+  "5 seconds before": "5 Sekunden vorher",
+  "10 seconds before": "10 Sekunden vorher",
+  "Snooze for 5 minutes": "Um 5 Minuten verschieben",
+  "Snooze: {keys}": "Verschieben: {keys}",
+  "Skip: {keys}": "Überspringen: {keys}"
 }

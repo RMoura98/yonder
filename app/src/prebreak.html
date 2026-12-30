@@ -44,6 +44,8 @@
     .pill.main:hover { background: rgba(255,255,255,.2); }
     .skip { margin-left: 2px; border: 0; background: none; color: var(--fg-2); font-size: 12.5px; font-weight: 600; padding: 0 6px; height: 34px; border-radius: 999px; }
     .skip:hover { color: var(--fg); }
+    .keys { margin-top: 10px; font-size: 12px; color: var(--fg-2); white-space: nowrap; }
+    .card.mini .keys { display: none; }
     /* compact: just the clock and the time; click to expand */
     .card.mini { min-width: 0; padding: 7px 16px 7px 7px; border-radius: 999px; cursor: pointer; }
     .card.mini .clock { width: 30px; height: 30px; }
@@ -69,9 +71,10 @@
       <button class="pill" data-snooze="15">+15m</button>
       <button class="skip" id="skip">Skip</button>
     </div>
+    <div class="keys" id="keys" hidden></div>
   </div>
   <script type="module">
-    import { invoke, listen, action, applyTheme } from "./js/api.js";
+    import { invoke, listen, action, applyTheme, prettyKeys } from "./js/api.js";
     import { playSound } from "./js/sounds.js";
     import { clockBadge, setClock } from "./js/clock.js";
     import { initI18n, applyI18n, t } from "./js/i18n.js";
@@ -81,6 +84,22 @@
     applyTheme(settings.theme);
     await initI18n(settings.language);
     applyI18n(document);
+    // ?alert=1: the card on top of a fullscreen app or game. It is short, so it stays
+    // expanded, offers longer snoozes, and names the shortcuts (games often take the mouse).
+    const alert = new URLSearchParams(location.search).has("alert");
+    if (alert) {
+      document.querySelector('[data-snooze="1"]').remove();
+      const last = document.querySelector('[data-snooze="15"]');
+      last.dataset.snooze = "10";
+      last.textContent = "+10m";
+      const mac = (await invoke("platform_name")) === "macos";
+      const { snooze, skip_break } = settings.shortcuts;
+      const hints = [snooze && t("Snooze: {keys}", { keys: prettyKeys(snooze, mac) }), skip_break && t("Skip: {keys}", { keys: prettyKeys(skip_break, mac) })].filter(Boolean);
+      if (hints.length && settings.skip_difficulty !== "hardcore") {
+        $("keys").textContent = hints.join("  ·  ");
+        $("keys").hidden = false;
+      }
+    }
     $("badge").innerHTML = clockBadge(44);
     if (settings.skip_difficulty === "hardcore") document.querySelectorAll("[data-snooze],#skip").forEach((b) => b.remove());
 
@@ -126,10 +145,10 @@
     };
 
     // Collapse after the "keep expanded" period; click the pill to expand again.
-    setTimeout(() => mini(true), Math.max(3, settings.prebreak_visible_secs) * 1000);
+    if (!alert) setTimeout(() => mini(true), Math.max(3, settings.prebreak_visible_secs) * 1000);
     card.addEventListener("click", () => card.classList.contains("mini") && mini(false));
 
-    const lead = Math.max(1, settings.prebreak_secs);
+    const lead = Math.max(1, alert ? settings.smart.fullscreen_alert_secs : settings.prebreak_secs);
     let finalShown = false;
     const pad = (n) => String(n).padStart(2, "0");
     const render = (s) => {
@@ -157,7 +176,7 @@
     render(first);
     listen("state", render);
     // Opened as a preview from Settings: close on its own.
-    if (first.next_break_in > first.prebreak_secs + 5) setTimeout(() => invoke("fit_window", { width: 0, height: 0 }), 9000);
+    if (first.next_break_in > lead + 5) setTimeout(() => invoke("fit_window", { width: 0, height: 0 }), 9000);
     if (settings.sound_enabled) playSound("pop", settings.volume * 0.6);
 
     $("now").onclick = (e) => { e.stopPropagation(); action("start_now"); };

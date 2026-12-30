@@ -1,4 +1,4 @@
-import { invoke, listen, action, applyTheme, fmtClock, fmtHuman } from "./api.js";
+import { invoke, listen, action, applyTheme, fmtClock, fmtHuman, prettyKeys } from "./api.js";
 import { SOUNDS, playSound } from "./sounds.js";
 import { ANIMATED, GRADIENTS, TEXTURES } from "./backgrounds.js";
 import { icon as baseIcon, hydrateIcons, PICKABLE, ICON_PATHS } from "./icons.js";
@@ -830,11 +830,7 @@ function accelFrom(e) {
   if (!mods.length && !/^F\d+$/.test(k)) return null;
   return [...mods, k].join("+");
 }
-const pretty = (a) => {
-  if (!a) return t("Not set");
-  const mac = platform === "macos";
-  return a.replace("CmdOrCtrl", mac ? "⌘" : "Ctrl").replace("Alt", mac ? "⌥" : "Alt").replace("Shift", mac ? "⇧" : "Shift").replaceAll("+", mac ? " " : " + ");
-};
+const pretty = (a) => (a ? prettyKeys(a, platform === "macos") : t("Not set"));
 
 function initShortcuts() {
   for (const input of $$("[data-keys]")) {

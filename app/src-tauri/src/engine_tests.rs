@@ -1024,3 +1024,90 @@ fn skipping_a_break_still_pulses_the_end() {
     assert_eq!(ends(&fx), 1);
     assert_eq!(haptics(&fx, Haptic::End), 1);
 }
+// ---- the heads-up card on top of a fullscreen app ("alert")
+
+fn alerts(fx: &[Effect]) -> usize {
+    count(fx, |e| matches!(e, Effect::ShowAlert))
+}
+
+#[test]
+fn fullscreen_alert_warns_then_starts_the_break() {
+    let mut c = fs_core("alert");
+    c.settings.prebreak_enabled = false; // independent of the normal heads-up
+    c.settings.wait_while_typing = true; // keys never stop in a game
+    let fx = tick_fs(&mut c, 49);
+    assert_eq!(alerts(&fx), 0);
+    let fx = tick_fs(&mut c, 1);
+    assert_eq!((alerts(&fx), shows(&fx)), (1, 0));
+    assert_eq!(c.snapshot().next_break_in, 10);
+    let fx = tick_fs(&mut c, 9);
+    assert_eq!((alerts(&fx), starts(&fx)), (0, 0));
+    let fx = tick_fs(&mut c, 1);
+    assert_eq!((hides(&fx), starts(&fx)), (1, 1));
+    assert!(!c.e.alert_shown);
+}
+
+#[test]
+fn fullscreen_alert_snooze_and_skip() {
+    let mut c = fs_core("alert");
+    tick_fs(&mut c, 52);
+    assert_eq!(hides(&c.snooze(5)), 1);
+    let fx = tick_fs(&mut c, 289);
+    assert_eq!((alerts(&fx), starts(&fx)), (0, 0));
+    assert_eq!(alerts(&tick_fs(&mut c, 1)), 1);
+    assert_eq!(hides(&c.skip_next()), 1);
+    let fx = tick_fs(&mut c, 49);
+    assert_eq!((alerts(&fx), starts(&fx)), (0, 0));
+}
+
+#[test]
+fn fullscreen_alert_replaces_the_normal_heads_up() {
+    let mut c = fs_core("alert");
+    c.settings.prebreak_secs = 30;
+    assert_eq!(shows(&tick_n(&mut c, 35, 0)), 1);
+    let fx = tick_fs(&mut c, 1);
+    assert_eq!((hides(&fx), alerts(&fx)), (1, 0));
+    let fx = tick_fs(&mut c, 14);
+    assert_eq!((shows(&fx), alerts(&fx)), (0, 1));
+}
+
+#[test]
+fn fullscreen_alert_gives_full_warning_when_already_due() {
+    let mut c = fs_core("alert");
+    tick_n(&mut c, 40, 0);
+    tick_smart(&mut c, 40); // a call holds the break past its time
+    let fx = tick_fs(&mut c, 1);
+    assert_eq!((alerts(&fx), starts(&fx)), (1, 0));
+    assert_eq!(c.snapshot().next_break_in, 10);
+    assert_eq!(starts(&tick_fs(&mut c, 9)), 0);
+    assert_eq!(starts(&tick_fs(&mut c, 1)), 1);
+}
+
+#[test]
+fn fullscreen_alert_keeps_its_promise_after_leaving_the_app() {
+    let mut c = fs_core("alert");
+    c.settings.smart.cooldown_secs = 60;
+    tick_fs(&mut c, 52);
+    c.e.smart_fullscreen = false;
+    let fx = tick_n(&mut c, 8, 0);
+    assert_eq!((hides(&fx), shows(&fx), starts(&fx)), (1, 0, 1));
+}
+
+#[test]
+fn a_call_still_holds_the_break_during_a_fullscreen_alert() {
+    let mut c = fs_core("alert");
+    tick_fs(&mut c, 52);
+    c.e.smart_fullscreen = false;
+    let fx = tick_smart(&mut c, 20);
+    assert_eq!((hides(&fx), starts(&fx)), (1, 0));
+}
+
+#[test]
+fn snooze_never_brings_a_focus_break_closer() {
+    let mut c = core(test_settings());
+    c.settings.work_mins = 60;
+    c.start_focus_for(Some(30));
+    tick_n(&mut c, 60, 0);
+    c.snooze(5);
+    assert_eq!(c.snapshot().next_break_in, 29 * 60);
+}
