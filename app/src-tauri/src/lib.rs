@@ -330,6 +330,31 @@ fn show_prebreak(app: &AppHandle) {
     }
 }
 
+/// The heads-up card on top of a fullscreen app or game. Always the card, whatever the
+/// heads-up style: games hide the cursor, and the card is where Snooze and Skip are.
+fn show_alert(app: &AppHandle) {
+    if app.get_webview_window("alert").is_some() {
+        return;
+    }
+    if let Some(w) = floating_window(app, "alert", "prebreak.html?alert=1", 400.0, 140.0) {
+        place_top(app, &w, false);
+        // shown by the page (fit_window) once it has laid out
+    }
+}
+
+/// Puts the alert back on top: a game that is topmost itself can end up above it.
+#[allow(unused_variables)]
+fn keep_alert_on_top(app: &AppHandle) {
+    #[cfg(windows)]
+    if let Some(hwnd) = app.get_webview_window("alert").and_then(|w| w.hwnd().ok()) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        };
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+        unsafe { SetWindowPos(hwnd.0 as _, HWND_TOPMOST, 0, 0, 0, 0, flags) };
+    }
+}
+
 /// A tiny countdown pill that trails the mouse: the "cursor" heads-up style, and in
 /// every style the last seconds before a break.
 fn show_cursor_pill(app: &AppHandle) {
@@ -502,7 +527,7 @@ fn notify_break(app: &AppHandle) {
 fn start_break_windows(app: &AppHandle) {
     // The heads-up card and the cursor countdown go away when a break starts, and must be
     // gone from the screen before we photograph the desktop.
-    let overlays: Vec<&str> = ["prebreak", "cursor"].into_iter().filter(|l| app.get_webview_window(l).is_some()).collect();
+    let overlays: Vec<&str> = ["prebreak", "alert", "cursor"].into_iter().filter(|l| app.get_webview_window(l).is_some()).collect();
     for label in &overlays {
         close_window(app, label);
     }
@@ -727,8 +752,13 @@ fn apply(app: &AppHandle, fx: Vec<Effect>) {
                 log_debug!("heads-up shown");
                 show_heads_up(app)
             }
+            Effect::ShowAlert => {
+                log_info!("heads-up shown over a fullscreen app");
+                show_alert(app)
+            }
             Effect::HidePrebreak => {
                 close_window(app, "prebreak");
+                close_window(app, "alert");
                 close_window(app, "cursor");
             }
             Effect::StartBreak => {
@@ -771,13 +801,15 @@ fn apply(app: &AppHandle, fx: Vec<Effect>) {
 }
 
 fn broadcast(app: &AppHandle) {
-    let (snap, heads_up) = {
+    let (snap, heads_up, alert) = {
         let st = state(app);
         let core = st.core.lock().unwrap();
-        (core.snapshot(), core.settings.prebreak_enabled)
+        (core.snapshot(), core.settings.prebreak_enabled, core.e.alert_shown)
     };
     // Final seconds before a break: a countdown pill follows the cursor.
-    if heads_up && snap.phase == "working" && (1..=5).contains(&snap.next_break_in) {
+    if alert {
+        keep_alert_on_top(app); // it counts down itself, so no pill
+    } else if heads_up && snap.phase == "working" && (1..=5).contains(&snap.next_break_in) {
         show_cursor_pill(app);
     }
     update_tray(app, &snap);
@@ -887,6 +919,7 @@ fn register_shortcuts(app: &AppHandle) {
     bind(&sc.take_break, "take_break");
     bind(&sc.toggle_pause, "toggle_pause");
     bind(&sc.skip_break, "skip");
+    bind(&sc.snooze, "snooze");
     bind(&sc.toggle_focus, "toggle_focus");
 }
 
@@ -927,7 +960,7 @@ fn spawn_action(app: &AppHandle, name: &str, arg: Option<i64>) {
 
 fn run_action(app: &AppHandle, name: &str, arg: Option<i64>) {
     match name {
-        "reminder_done" | "open_settings" | "test_prebreak" | "test_reminder" => log_debug!("action: {name}"),
+        "reminder_done" | "open_settings" | "test_prebreak" | "test_alert" | "test_reminder" => log_debug!("action: {name}"),
         _ => log_info!("action: {name}{}", arg.map(|a| format!(" {a}")).unwrap_or_default()),
     }
     match name {
@@ -969,6 +1002,7 @@ fn run_action(app: &AppHandle, name: &str, arg: Option<i64>) {
             c.e.work_secs = 0;
             c.e.snooze_secs = 0;
             c.e.prebreak_shown = false;
+            c.e.alert_shown = false;
             vec![Effect::HidePrebreak]
         }),
         "reminder_done" => with_core(app, |c| {
@@ -977,6 +1011,7 @@ fn run_action(app: &AppHandle, name: &str, arg: Option<i64>) {
         }),
         "lock" => platform::lock_screen(),
         "test_prebreak" => show_heads_up(app),
+        "test_alert" => show_alert(app),
         "test_reminder" => {
             let r = state(app).core.lock().unwrap().settings.wellness.posture.clone();
             show_reminders(app, vec![r]);
@@ -1316,6 +1351,12 @@ async fn fit_window(window: WebviewWindow, width: f64, height: f64, align: Optio
         let _ = window.set_focus();
     } else if !window.is_visible().unwrap_or(true) {
         // only the small floating windows go through here; never let them take focus
+        if window.label() == "alert" {
+            // over a borderless game Windows would paint the hidden caption
+            if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
+                strip_title_bar(&window, pos, size);
+            }
+        }
         show_quietly(&window);
     }
 }

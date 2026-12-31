@@ -4,6 +4,11 @@ export const invoke = (cmd, args) => T.core.invoke(cmd, args);
 export const listen = (ev, cb) => T.event.listen(ev, (e) => cb(e.payload));
 export const action = (name, arg = null) => invoke("action", { name, arg });
 
+/** A shortcut as people read it: "CmdOrCtrl+Alt+S" → "Ctrl + Alt + S" (or "⌘ ⌥ S"). */
+export function prettyKeys(accel, mac) {
+  return accel.replace("CmdOrCtrl", mac ? "⌘" : "Ctrl").replace("Alt", mac ? "⌥" : "Alt").replace("Shift", mac ? "⇧" : "Shift").replaceAll("+", mac ? " " : " + ");
+}
+
 export function applyTheme(theme) {
   const root = document.documentElement;
   if (theme === "light" || theme === "dark") root.dataset.theme = theme;

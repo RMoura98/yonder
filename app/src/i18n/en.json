@@ -552,5 +552,13 @@
   "Downloading…": "Downloading…",
   "Downloading… {p}%": "Downloading… {p}%",
   "Couldn't update: {e}": "Couldn't update: {e}",
-  "Installing…": "Installing…"
+  "Installing…": "Installing…",
+  "Warn me first, then start the break": "Warn me first, then start the break",
+  "Show the warning": "Show the warning",
+  "A card on top of the app, with snooze and skip. If a game hides your mouse, set shortcuts for both in Keyboard Shortcuts.": "A card on top of the app, with snooze and skip. If a game hides your mouse, set shortcuts for both in Keyboard Shortcuts.",
+  "5 seconds before": "5 seconds before",
+  "10 seconds before": "10 seconds before",
+  "Snooze for 5 minutes": "Snooze for 5 minutes",
+  "Snooze: {keys}": "Snooze: {keys}",
+  "Skip: {keys}": "Skip: {keys}"
 }

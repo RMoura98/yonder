@@ -210,7 +210,11 @@
           <div class="row"><span class="tile" data-tile="blue" data-ic="headphones"></span><label>Meetings &amp; calls<small id="meetNote">When your microphone or camera is in use.</small></label><input type="checkbox" class="switch" data-bind="smart.meetings" /></div>
           <div class="row"><span class="tile" data-tile="violet" data-ic="desktop_windows"></span><label>Fullscreen apps<small id="fsNote">Games, presentations and fullscreen video.</small></label><input type="checkbox" class="switch" data-bind="smart.fullscreen" /></div>
           <div class="row" data-show="smart.fullscreen"><label>When a break is due in a fullscreen app<small>Calls, Do Not Disturb and screen sharing always hold breaks.</small></label><span class="stepper"><select data-bind="smart.fullscreen_action">
-            <option value="wait">Wait until I leave fullscreen</option><option value="notify">Show a quiet notification instead</option><option value="show">Show the break anyway</option><option value="skip">Skip this break</option></select></span></div>
+            <option value="wait">Wait until I leave fullscreen</option><option value="notify">Show a quiet notification instead</option><option value="alert">Warn me first, then start the break</option><option value="show">Show the break anyway</option><option value="skip">Skip this break</option></select></span></div>
+          <div data-show="smart.fullscreen">
+            <div class="row" data-show="smart.fullscreen_action=alert"><label>Show the warning<small>A card on top of the app, with snooze and skip. If a game hides your mouse, set shortcuts for both in Keyboard Shortcuts.</small></label><div class="inline"><button class="btn ghost" data-act="test_alert">Preview</button><span class="stepper"><select data-bind="smart.fullscreen_alert_secs" data-type="number">
+              <option value="5">5 seconds before</option><option value="10">10 seconds before</option><option value="15">15 seconds before</option><option value="30">30 seconds before</option></select></span></div></div>
+          </div>
           <div class="row"><span class="tile" data-tile="green" data-ic="notifications_active"></span><label>Do Not Disturb / Focus<small id="dndNote">When your system's Do Not Disturb or Focus mode is on.</small></label><input type="checkbox" class="switch" data-bind="smart.dnd" /></div>
           <div class="row"><span class="tile" data-tile="blue" data-ic="desktop_windows"></span><label>Screen sharing &amp; recording<small id="shareNote">Screen recorders like OBS, and mirrored displays.</small></label><input type="checkbox" class="switch" data-bind="smart.screen_share" /></div>
           <div class="row"><label>Wait after the activity ends</label><span class="stepper"><select data-bind="smart.cooldown_secs" data-type="number">
@@ -357,6 +361,7 @@
         <div class="row"><label>Take a break now</label><input class="keys" readonly data-keys="shortcuts.take_break" /></div>
         <div class="row"><label>Pause / resume</label><input class="keys" readonly data-keys="shortcuts.toggle_pause" /></div>
         <div class="row"><label>Skip next break</label><input class="keys" readonly data-keys="shortcuts.skip_break" /></div>
+        <div class="row"><label>Snooze for 5 minutes</label><input class="keys" readonly data-keys="shortcuts.snooze" /></div>
         <div class="row"><label>Start / stop focus session</label><input class="keys" readonly data-keys="shortcuts.toggle_focus" /></div>
       </div>
       <p class="foot">Click a shortcut and press a new combination. Backspace clears it. During a break, press Esc twice to skip.</p>

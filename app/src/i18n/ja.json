@@ -552,5 +552,13 @@
   "Downloading…": "ダウンロード中…",
   "Downloading… {p}%": "ダウンロード中… {p}%",
   "Couldn't update: {e}": "アップデートできませんでした: {e}",
-  "Installing…": "インストール中…"
+  "Installing…": "インストール中…",
+  "Warn me first, then start the break": "先に知らせてから休憩を始める",
+  "Show the warning": "お知らせを表示する",
+  "A card on top of the app, with snooze and skip. If a game hides your mouse, set shortcuts for both in Keyboard Shortcuts.": "アプリの上に、延期とスキップができるカードを表示します。ゲームでマウスが隠れる場合は、両方にキーボードショートカットを設定してください。",
+  "5 seconds before": "5秒前",
+  "10 seconds before": "10秒前",
+  "Snooze for 5 minutes": "5分延期する",
+  "Snooze: {keys}": "延期: {keys}",
+  "Skip: {keys}": "スキップ: {keys}"
 }

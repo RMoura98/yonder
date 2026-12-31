@@ -552,5 +552,13 @@
   "Downloading…": "正在下载…",
   "Downloading… {p}%": "正在下载… {p}%",
   "Couldn't update: {e}": "无法更新：{e}",
-  "Installing…": "正在安装…"
+  "Installing…": "正在安装…",
+  "Warn me first, then start the break": "先提醒我，再开始休息",
+  "Show the warning": "显示提醒",
+  "A card on top of the app, with snooze and skip. If a game hides your mouse, set shortcuts for both in Keyboard Shortcuts.": "在应用上方显示卡片，可推迟或跳过。如果游戏隐藏了鼠标，请为两者设置键盘快捷键。",
+  "5 seconds before": "提前 5 秒",
+  "10 seconds before": "提前 10 秒",
+  "Snooze for 5 minutes": "推迟 5 分钟",
+  "Snooze: {keys}": "推迟：{keys}",
+  "Skip: {keys}": "跳过：{keys}"
 }

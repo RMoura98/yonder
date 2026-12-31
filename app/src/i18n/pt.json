@@ -552,5 +552,13 @@
   "Downloading…": "A descarregar…",
   "Downloading… {p}%": "A descarregar… {p}%",
   "Couldn't update: {e}": "Não foi possível atualizar: {e}",
-  "Installing…": "A instalar…"
+  "Installing…": "A instalar…",
+  "Warn me first, then start the break": "Avisar-me primeiro e depois começar a pausa",
+  "Show the warning": "Mostrar o aviso",
+  "A card on top of the app, with snooze and skip. If a game hides your mouse, set shortcuts for both in Keyboard Shortcuts.": "Um cartão por cima da app, com adiar e saltar. Se um jogo esconder o rato, define atalhos de teclado para ambos.",
+  "5 seconds before": "5 segundos antes",
+  "10 seconds before": "10 segundos antes",
+  "Snooze for 5 minutes": "Adiar 5 minutos",
+  "Snooze: {keys}": "Adiar: {keys}",
+  "Skip: {keys}": "Saltar: {keys}"
 }
