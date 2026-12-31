@@ -42,8 +42,8 @@ modules:
       - install -Dm644 io.github.rmoura98.yonder.metainfo.xml /app/share/metainfo/io.github.rmoura98.yonder.metainfo.xml
     sources:
       - type: file
-        url: https://github.com/RMoura98/yonder/releases/download/v1.0.14/Yonder_1.0.14_amd64.deb
-        sha256: 80f799b5c1acfafe6b059ab374cc85d032fb9310261a6c58c0e27b245819f9b8
+        url: https://github.com/RMoura98/yonder/releases/download/v1.0.15/Yonder_1.0.15_amd64.deb
+        sha256: bf44d51a04a48e0ff1f53f6fe81ed78f5a67b67178b65aa63e62ddd7c3c19af5
         dest-filename: yonder.deb
         only-arches: [x86_64]
         x-checker-data:
