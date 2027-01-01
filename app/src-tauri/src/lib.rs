@@ -761,14 +761,12 @@ fn end_break_windows(app: &AppHandle, delay_ms: u64) {
             let st = state(&app);
             let mut bw = st.break_wins.lock().unwrap();
             if bw.gen != gen {
-                return; // a newer break already started
+                return; // a newer break already started, and closed the old windows
             }
+            bw.list.clear();
             st.snapshots.lock().unwrap().clear();
-            let mut labels: Vec<String> = bw.list.drain(..).map(|(l, _, _)| l).collect();
-            if app.get_webview_window("break-sound").is_some() {
-                labels.push("break-sound".into());
-            }
-            labels
+            // Every break window, tracked or not: a missed one would stay on top of the desktop.
+            app.webview_windows().keys().filter(|l| l.starts_with("break-")).cloned().collect()
         };
         for l in labels {
             close_window(&app, &l);

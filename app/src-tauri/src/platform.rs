@@ -61,6 +61,7 @@ fn is_keep_awake_utility(proc_name: &str) -> bool {
             | "owly"
             | "theine"
             | "jolt"
+            | "lungo"
             | "lung inspector"
             | "powerd"
     )
@@ -639,7 +640,9 @@ fn is_known_game(exe: &str, games: &std::collections::HashSet<String>) -> bool {
 
 /// Whether the frontmost layer-0 window on macOS is fullscreen on `display`: either
 /// it spans the full display bounds (borderless games/apps) or its display is currently
-/// in a native macOS Fullscreen Space (which on notched MacBooks sits below the notch).
+/// in a native macOS Fullscreen Space (which on notched MacBooks sits below the notch) and
+/// it is as wide as the display. Split View is a Fullscreen Space too, but its windows
+/// share the width: that is normal work, so it doesn't count.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn macos_window_is_fullscreen(
     win: (f64, f64, f64, f64),
@@ -647,16 +650,19 @@ fn macos_window_is_fullscreen(
     display_in_fullscreen_space: bool,
 ) -> bool {
     const TOLERANCE: f64 = 2.0;
-    let cx = win.0 + win.2 / 2.0;
-    let cy = win.1 + win.3 / 2.0;
-    let on_display = cx >= display.0 && cx < display.0 + display.2 && cy >= display.1 && cy < display.1 + display.3;
-    if on_display && display_in_fullscreen_space {
+    let full_width = (win.0 - display.0).abs() <= TOLERANCE && (win.2 - display.2).abs() <= TOLERANCE;
+    if display_in_fullscreen_space && full_width && macos_window_on_display(win, display) {
         return true;
     }
-    (win.0 - display.0).abs() <= TOLERANCE
-        && (win.1 - display.1).abs() <= TOLERANCE
-        && (win.2 - display.2).abs() <= TOLERANCE
-        && (win.3 - display.3).abs() <= TOLERANCE
+    full_width && (win.1 - display.1).abs() <= TOLERANCE && (win.3 - display.3).abs() <= TOLERANCE
+}
+
+/// The window's center is on `display`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn macos_window_on_display(win: (f64, f64, f64, f64), display: (f64, f64, f64, f64)) -> bool {
+    let cx = win.0 + win.2 / 2.0;
+    let cy = win.1 + win.3 / 2.0;
+    cx >= display.0 && cx < display.0 + display.2 && cy >= display.1 && cy < display.1 + display.3
 }
 
 /// Display UUID strings whose active Space is a native macOS Fullscreen Space (`type == 4`).
@@ -798,6 +804,8 @@ pub fn fullscreen_app_active(_scanner: &mut ProcessScanner) -> bool {
             CFString::wrap_under_get_rule(kCGWindowAlpha),
         )
     };
+    // The display of the frontmost window; only windows on it are considered.
+    let mut front: Option<usize> = None;
     let own_pid = std::process::id() as i64;
 
     // The list is ordered front to back; the first eligible layer-0 window decides.
@@ -840,9 +848,24 @@ pub fn fullscreen_app_active(_scanner: &mut ProcessScanner) -> bool {
             continue;
         }
         let win = (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
-        return displays
-            .iter()
-            .any(|(d, in_fs)| macos_window_is_fullscreen(win, *d, *in_fs));
+        let Some(here) = displays.iter().position(|(d, _)| macos_window_on_display(win, *d)) else {
+            if front.is_some() {
+                continue;
+            }
+            return false;
+        };
+        if *front.get_or_insert(here) != here {
+            continue;
+        }
+        let (display, in_fs) = displays[here];
+        if macos_window_is_fullscreen(win, display, in_fs) {
+            return true;
+        }
+        if !in_fs {
+            return false;
+        }
+        // A narrower window in a Fullscreen Space is a dialog over the fullscreen app, or
+        // half of a Split View: look for a full-width window behind it on the same display.
     }
     false
 }
@@ -1576,6 +1599,9 @@ mod tests {
         // A fullscreen Space on another monitor must not make a normal window on this monitor count.
         assert!(!macos_window_is_fullscreen(below_notch, external, true));
         assert!(!macos_window_is_fullscreen((100.0, 100.0, 1200.0, 800.0), macbook, false));
+        // Split View shares one Fullscreen Space between two windows: still normal work.
+        assert!(!macos_window_is_fullscreen((0.0, 33.0, 853.0, 1074.0), macbook, true));
+        assert!(!macos_window_is_fullscreen((857.0, 33.0, 853.0, 1074.0), macbook, true));
     }
 
     #[test]
