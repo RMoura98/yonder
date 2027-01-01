@@ -36,6 +36,139 @@ pub fn idle_secs() -> u64 {
     }
 }
 
+/// When a video player or presentation holds a display wake lock, cap reported idle
+/// time below the away/reset thresholds without dropping below 2s (which would falsely
+/// trigger "wait while typing").
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn effective_idle_secs(raw_idle: u64, display_kept_awake: bool) -> u64 {
+    if display_kept_awake {
+        raw_idle.min(5)
+    } else {
+        raw_idle
+    }
+}
+
+/// Keep-awake utilities that hold display sleep assertions even when the user walks
+/// away from the computer; these must not prevent Yonder from going away / resetting.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_keep_awake_utility(proc_name: &str) -> bool {
+    matches!(
+        proc_name.trim().to_ascii_lowercase().as_str(),
+        "caffeinate"
+            | "amphetamine"
+            | "keepingyouawake"
+            | "caffeine"
+            | "owly"
+            | "theine"
+            | "jolt"
+            | "lung inspector"
+            | "powerd"
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn macos_session_inactive() -> bool {
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::boolean::CFBoolean;
+    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+    use core_foundation::string::CFString;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
+    }
+
+    let dict_ref = unsafe { CGSessionCopyCurrentDictionary() };
+    if dict_ref.is_null() {
+        return false;
+    }
+    let dict: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_create_rule(dict_ref) };
+    let locked = dict
+        .find(&CFString::new("CGSSessionScreenIsLocked"))
+        .and_then(|v| v.downcast::<CFBoolean>())
+        .map(bool::from)
+        .unwrap_or(false);
+    // False during Fast User Switching (switched to another account or login window).
+    let on_console = dict
+        .find(&CFString::new("kCGSSessionOnConsoleKey"))
+        .and_then(|v| v.downcast::<CFBoolean>())
+        .map(bool::from)
+        .unwrap_or(true);
+    locked || !on_console
+}
+
+/// True when a non-utility app (e.g. a browser playing video, VLC, QuickTime, a
+/// presentation) holds a display wake lock (`PreventUserIdleDisplaySleep` /
+/// `NoDisplaySleepAssertion`) while at least one display is awake and the session
+/// is unlocked and active on console.
+#[cfg(target_os = "macos")]
+fn display_kept_awake() -> bool {
+    use core_foundation::array::CFArray;
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+    use core_foundation::string::CFString;
+    use core_graphics::display::CGDisplay;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGDisplayIsAsleep(display: u32) -> u32;
+    }
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        fn IOPMCopyAssertionsByProcess(assertions_by_pid: *mut CFDictionaryRef) -> i32;
+    }
+
+    let any_awake = CGDisplay::active_displays()
+        .map(|ids| ids.into_iter().any(|id| unsafe { CGDisplayIsAsleep(id) } == 0))
+        .unwrap_or(false);
+    if !any_awake || macos_session_inactive() {
+        return false;
+    }
+
+    let mut dict_ref: CFDictionaryRef = std::ptr::null();
+    if unsafe { IOPMCopyAssertionsByProcess(&mut dict_ref) } != 0 || dict_ref.is_null() {
+        return false;
+    }
+    let by_pid: CFDictionary<CFType, CFType> = unsafe { CFDictionary::wrap_under_create_rule(dict_ref) };
+    let key_type = CFString::new("AssertType");
+    let key_proc = CFString::new("Process Name");
+    let (_, vals) = by_pid.get_keys_and_values();
+
+    for val_ptr in vals {
+        if val_ptr.is_null() {
+            continue;
+        }
+        let val: CFType = unsafe { CFType::wrap_under_get_rule(val_ptr as _) };
+        let Some(arr) = val.downcast::<CFArray>() else { continue };
+        for item_ptr in arr.iter() {
+            if item_ptr.is_null() {
+                continue;
+            }
+            let dict: CFDictionary<CFString, CFType> =
+                unsafe { CFDictionary::wrap_under_get_rule(*item_ptr as CFDictionaryRef) };
+            let is_display_sleep = dict
+                .find(&key_type)
+                .and_then(|v| v.downcast::<CFString>())
+                .is_some_and(|t| {
+                    let s = t.to_string();
+                    s == "PreventUserIdleDisplaySleep" || s == "NoDisplaySleepAssertion"
+                });
+            if !is_display_sleep {
+                continue;
+            }
+            let proc_name = dict
+                .find(&key_proc)
+                .and_then(|v| v.downcast::<CFString>())
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            if !is_keep_awake_utility(&proc_name) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[cfg(target_os = "macos")]
 pub fn idle_secs() -> u64 {
     #[link(name = "CoreGraphics", kind = "framework")]
@@ -44,10 +177,15 @@ pub fn idle_secs() -> u64 {
     }
     // kCGEventSourceStateCombinedSessionState = 0, kCGAnyInputEventType = ~0
     let s = unsafe { CGEventSourceSecondsSinceLastEventType(0, u32::MAX) };
-    if s.is_finite() && s > 0.0 {
+    let raw = if s.is_finite() && s > 0.0 {
         s as u64
     } else {
         0
+    };
+    if raw >= 5 && display_kept_awake() {
+        effective_idle_secs(raw, true)
+    } else {
+        raw
     }
 }
 
@@ -168,6 +306,35 @@ mod idle_tests {
         assert_eq!(parse_gdbus_millis("(uint32 17,)"), Some(17));
         assert_eq!(parse_gdbus_millis("Error: no such method"), None);
         assert_eq!(parse_gdbus_millis(""), None);
+    }
+
+    #[test]
+    fn display_wake_lock_caps_idle_without_faking_typing() {
+        // Without a display wake lock, raw idle time passes through unchanged.
+        assert_eq!(effective_idle_secs(0, false), 0);
+        assert_eq!(effective_idle_secs(300, false), 300);
+        // Active typing (< 2s) is preserved even while a video plays.
+        assert_eq!(effective_idle_secs(0, true), 0);
+        assert_eq!(effective_idle_secs(1, true), 1);
+        // Watching a video without input stays below AWAY_SECS (60) and reset threshold,
+        // while staying >= 2s so wait_while_typing is not falsely triggered.
+        assert_eq!(effective_idle_secs(120, true), 5);
+        assert_eq!(effective_idle_secs(600, true), 5);
+        // Keep-awake utilities don't count as video playback; real players/browsers do.
+        assert!(is_keep_awake_utility("caffeinate"));
+        assert!(is_keep_awake_utility("Amphetamine"));
+        assert!(is_keep_awake_utility("KeepingYouAwake"));
+        assert!(!is_keep_awake_utility("Google Chrome"));
+        assert!(!is_keep_awake_utility("Safari"));
+        assert!(!is_keep_awake_utility("VLC"));
+        assert!(!is_keep_awake_utility("IINA"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn print_display_wake_state() {
+        println!("display_kept_awake = {}, idle_secs = {}", display_kept_awake(), idle_secs());
     }
 
     #[test]
