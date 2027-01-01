@@ -39,6 +39,7 @@ pub fn best_match(candidates: &[Rect], want: Rect) -> Option<usize> {
 
 /// Converts a Cocoa screen frame (bottom-left origin, logical points) into a
 /// top-left logical rectangle using the primary screen's height.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn cocoa_frame_to_rect(x: f64, y: f64, w: f64, h: f64, primary_h: f64) -> Rect {
     (
         x.round() as i32,
