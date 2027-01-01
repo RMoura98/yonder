@@ -61,6 +61,7 @@ fn is_keep_awake_utility(proc_name: &str) -> bool {
             | "owly"
             | "theine"
             | "jolt"
+            | "lungo"
             | "lung inspector"
             | "powerd"
     )
@@ -637,9 +638,124 @@ fn is_known_game(exe: &str, games: &std::collections::HashSet<String>) -> bool {
     !exe.is_empty() && games.contains(&exe.to_lowercase())
 }
 
-/// macOS: the frontmost normal (layer 0) window that isn't ours covers a whole display.
-/// Real fullscreen hides the menu bar, so the window spans the full display rect. Only
-/// window bounds / owner / layer are read, which needs no Screen Recording permission.
+/// Whether the frontmost layer-0 window on macOS is fullscreen on `display`: either
+/// it spans the full display bounds (borderless games/apps) or its display is currently
+/// in a native macOS Fullscreen Space (which on notched MacBooks sits below the notch) and
+/// it is as wide as the display. Split View is a Fullscreen Space too, but its windows
+/// share the width: that is normal work, so it doesn't count.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn macos_window_is_fullscreen(
+    win: (f64, f64, f64, f64),
+    display: (f64, f64, f64, f64),
+    display_in_fullscreen_space: bool,
+) -> bool {
+    const TOLERANCE: f64 = 2.0;
+    let full_width = (win.0 - display.0).abs() <= TOLERANCE && (win.2 - display.2).abs() <= TOLERANCE;
+    if display_in_fullscreen_space && full_width && macos_window_on_display(win, display) {
+        return true;
+    }
+    full_width && (win.1 - display.1).abs() <= TOLERANCE && (win.3 - display.3).abs() <= TOLERANCE
+}
+
+/// The window's center is on `display`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn macos_window_on_display(win: (f64, f64, f64, f64), display: (f64, f64, f64, f64)) -> bool {
+    let cx = win.0 + win.2 / 2.0;
+    let cy = win.1 + win.3 / 2.0;
+    cx >= display.0 && cx < display.0 + display.2 && cy >= display.1 && cy < display.1 + display.3
+}
+
+/// Display UUID strings whose active Space is a native macOS Fullscreen Space (`type == 4`).
+/// Looked up dynamically via `dlsym` so there is no link-time dependency on private
+/// CoreGraphics symbols; returns empty if unavailable. No permissions are required.
+#[cfg(target_os = "macos")]
+fn macos_fullscreen_space_displays() -> std::collections::HashSet<String> {
+    use core_foundation::array::{CFArray, CFArrayRef};
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::CFString;
+    use std::os::raw::{c_char, c_void};
+
+    extern "C" {
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+    const RTLD_DEFAULT: *mut c_void = (-2isize) as *mut c_void;
+
+    let mut out = std::collections::HashSet::new();
+    let arr_ref = unsafe {
+        let main_sym = dlsym(RTLD_DEFAULT, c"CGSMainConnectionID".as_ptr());
+        let copy_sym = dlsym(RTLD_DEFAULT, c"CGSCopyManagedDisplaySpaces".as_ptr());
+        if main_sym.is_null() || copy_sym.is_null() {
+            return out;
+        }
+        let main_conn: unsafe extern "C" fn() -> u32 = std::mem::transmute(main_sym);
+        let copy_spaces: unsafe extern "C" fn(u32) -> CFArrayRef = std::mem::transmute(copy_sym);
+        copy_spaces(main_conn())
+    };
+    if arr_ref.is_null() {
+        return out;
+    }
+    let arr: CFArray<CFType> = unsafe { CFArray::wrap_under_create_rule(arr_ref) };
+    let key_id = CFString::new("Display Identifier");
+    let key_cur = CFString::new("Current Space");
+    let key_type = CFString::new("type");
+
+    for item in arr.iter() {
+        let Some(dict) = item.downcast::<CFDictionary>() else { continue };
+        let dict: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_get_rule(dict.as_concrete_TypeRef() as CFDictionaryRef) };
+        let space_type = dict
+            .find(&key_cur)
+            .and_then(|v| v.downcast::<CFDictionary>())
+            .and_then(|cur| {
+                let cur: CFDictionary<CFString, CFType> =
+                    unsafe { CFDictionary::wrap_under_get_rule(cur.as_concrete_TypeRef() as CFDictionaryRef) };
+                cur.find(&key_type)?.downcast::<CFNumber>()?.to_i64()
+            });
+        if space_type == Some(4) {
+            if let Some(id) = dict.find(&key_id).and_then(|v| v.downcast::<CFString>()) {
+                out.insert(id.to_string());
+            }
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+fn macos_display_uuid(display_id: u32) -> Option<String> {
+    use core_foundation::base::TCFType;
+    use core_foundation::string::{CFString, CFStringRef};
+    use std::os::raw::c_void;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGDisplayCreateUUIDFromDisplayID(display: u32) -> *const c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFUUIDCreateString(alloc: *const c_void, uuid: *const c_void) -> CFStringRef;
+        fn CFRelease(cf: *const c_void);
+    }
+
+    unsafe {
+        let uuid = CGDisplayCreateUUIDFromDisplayID(display_id);
+        if uuid.is_null() {
+            return None;
+        }
+        let s = CFUUIDCreateString(std::ptr::null(), uuid);
+        CFRelease(uuid);
+        if s.is_null() {
+            return None;
+        }
+        Some(CFString::wrap_under_create_rule(s).to_string())
+    }
+}
+
+/// macOS: the frontmost normal (layer 0) window that isn't ours covers a whole display
+/// or sits on a native Fullscreen Space (which on notched MacBooks runs below the notch).
+/// Only window bounds / owner / layer / alpha and Space type are read, which needs no
+/// Screen Recording permission.
 #[cfg(target_os = "macos")]
 pub fn fullscreen_app_active(_scanner: &mut ProcessScanner) -> bool {
     use core_foundation::base::{CFType, TCFType};
@@ -649,15 +765,24 @@ pub fn fullscreen_app_active(_scanner: &mut ProcessScanner) -> bool {
     use core_graphics::display::CGDisplay;
     use core_graphics::geometry::CGRect;
     use core_graphics::window::{
-        copy_window_info, kCGNullWindowID, kCGWindowBounds, kCGWindowLayer,
+        copy_window_info, kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer,
         kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly, kCGWindowOwnerPID,
     };
 
-    const TOLERANCE: f64 = 2.0;
     const MIN_SIZE: f64 = 100.0;
 
-    let displays: Vec<CGRect> = match CGDisplay::active_displays() {
-        Ok(ids) => ids.into_iter().map(|id| CGDisplay::new(id).bounds()).collect(),
+    let fs_spaces = macos_fullscreen_space_displays();
+    // When "Displays have separate Spaces" is off, macOS reports one "Main" entry for all displays.
+    let shared_fs = fs_spaces.contains("Main");
+    let displays: Vec<((f64, f64, f64, f64), bool)> = match CGDisplay::active_displays() {
+        Ok(ids) => ids
+            .into_iter()
+            .map(|id| {
+                let b = CGDisplay::new(id).bounds();
+                let in_fs = shared_fs || macos_display_uuid(id).is_some_and(|u| fs_spaces.contains(&u));
+                ((b.origin.x, b.origin.y, b.size.width, b.size.height), in_fs)
+            })
+            .collect(),
         Err(_) => return false,
     };
     if displays.is_empty() {
@@ -671,13 +796,16 @@ pub fn fullscreen_app_active(_scanner: &mut ProcessScanner) -> bool {
     };
 
     // The keys are CoreGraphics-owned constants; wrap with the get rule (retain + release on drop).
-    let (key_layer, key_pid, key_bounds) = unsafe {
+    let (key_layer, key_pid, key_bounds, key_alpha) = unsafe {
         (
             CFString::wrap_under_get_rule(kCGWindowLayer),
             CFString::wrap_under_get_rule(kCGWindowOwnerPID),
             CFString::wrap_under_get_rule(kCGWindowBounds),
+            CFString::wrap_under_get_rule(kCGWindowAlpha),
         )
     };
+    // The display of the frontmost window; only windows on it are considered.
+    let mut front: Option<usize> = None;
     let own_pid = std::process::id() as i64;
 
     // The list is ordered front to back; the first eligible layer-0 window decides.
@@ -698,6 +826,16 @@ pub fn fullscreen_app_active(_scanner: &mut ProcessScanner) -> bool {
         if number(&key_pid) == Some(own_pid) {
             continue;
         }
+        // Skip invisible helper/overlay windows sitting in front of the real app.
+        if let Some(alpha) = dict
+            .find(&key_alpha)
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|n| n.to_f64())
+        {
+            if alpha <= 0.01 {
+                continue;
+            }
+        }
         let Some(rect) = dict
             .find(&key_bounds)
             .and_then(|v| v.downcast::<CFDictionary>())
@@ -709,12 +847,25 @@ pub fn fullscreen_app_active(_scanner: &mut ProcessScanner) -> bool {
         if rect.size.width < MIN_SIZE || rect.size.height < MIN_SIZE {
             continue;
         }
-        return displays.iter().any(|d| {
-            (rect.origin.x - d.origin.x).abs() <= TOLERANCE
-                && (rect.origin.y - d.origin.y).abs() <= TOLERANCE
-                && (rect.size.width - d.size.width).abs() <= TOLERANCE
-                && (rect.size.height - d.size.height).abs() <= TOLERANCE
-        });
+        let win = (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
+        let Some(here) = displays.iter().position(|(d, _)| macos_window_on_display(win, *d)) else {
+            if front.is_some() {
+                continue;
+            }
+            return false;
+        };
+        if *front.get_or_insert(here) != here {
+            continue;
+        }
+        let (display, in_fs) = displays[here];
+        if macos_window_is_fullscreen(win, display, in_fs) {
+            return true;
+        }
+        if !in_fs {
+            return false;
+        }
+        // A narrower window in a Fullscreen Space is a dialog over the fullscreen app, or
+        // half of a Split View: look for a full-width window behind it on the same display.
     }
     false
 }
@@ -1431,6 +1582,26 @@ mod tests {
     fn print_monitor_top_inset() {
         // Primary display at origin (scale 1.0 matches logical origin too)
         println!("monitor_top_inset(primary) = {}", super::monitor_top_inset((0, 0, 1710, 1107), 1.0));
+    }
+
+    #[test]
+    fn notched_macos_fullscreen_detection() {
+        use super::macos_window_is_fullscreen;
+        let macbook = (0.0, 0.0, 1710.0, 1107.0);
+        let external = (1710.0, 0.0, 1920.0, 1080.0);
+        let below_notch = (0.0, 33.0, 1710.0, 1074.0);
+        // Borderless full-display fullscreen always counts.
+        assert!(macos_window_is_fullscreen(macbook, macbook, false));
+        // Native fullscreen below the notch counts when its display is on a Fullscreen Space.
+        assert!(macos_window_is_fullscreen(below_notch, macbook, true));
+        // A maximized desktop window (even with auto-hide menu bar) stays on a normal Space.
+        assert!(!macos_window_is_fullscreen(below_notch, macbook, false));
+        // A fullscreen Space on another monitor must not make a normal window on this monitor count.
+        assert!(!macos_window_is_fullscreen(below_notch, external, true));
+        assert!(!macos_window_is_fullscreen((100.0, 100.0, 1200.0, 800.0), macbook, false));
+        // Split View shares one Fullscreen Space between two windows: still normal work.
+        assert!(!macos_window_is_fullscreen((0.0, 33.0, 853.0, 1074.0), macbook, true));
+        assert!(!macos_window_is_fullscreen((857.0, 33.0, 853.0, 1074.0), macbook, true));
     }
 
     #[test]

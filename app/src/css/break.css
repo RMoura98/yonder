@@ -67,6 +67,8 @@ body.closing .stagger { opacity: 0; transform: translateY(-8px); filter: blur(6p
 #clock {
   position: fixed; top: calc(var(--safe-top, 0px) + 18px); left: 0; right: 0;
   display: flex; justify-content: center; pointer-events: none;
+  /* set here, not on the parts inside, so custom themes can restyle it through #clock */
+  font-size: clamp(15px, 1.25vw, 18px); font-weight: 650; letter-spacing: .01em; color: rgba(255, 255, 255, .95);
 }
 .clock-pill {
   display: inline-flex; align-items: center; gap: 8px;
@@ -78,9 +80,8 @@ body.closing .stagger { opacity: 0; transform: translateY(-8px); filter: blur(6p
   font-variant-numeric: tabular-nums;
 }
 .clock-pill svg { opacity: .82; flex: none; }
-.clock-time { font-size: clamp(15px, 1.25vw, 18px); font-weight: 650; letter-spacing: .01em; color: rgba(255, 255, 255, .95); }
-.clock-sep { opacity: .38; font-size: 14px; }
-.clock-date { font-size: clamp(13px, 1.05vw, 15px); font-weight: 500; color: rgba(255, 255, 255, .68); }
+.clock-sep { opacity: .4; font-size: .85em; }
+.clock-date { opacity: .72; font-size: .85em; font-weight: 500; }
 
 #content {
   position: fixed; inset: 0;
