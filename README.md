@@ -89,7 +89,13 @@ Update with `brew upgrade --cask yonder`. Yonder isn't notarized yet, so the cas
 installing; if you download the `.dmg` yourself instead, right-click Yonder.app → **Open** the first time.
 (Installed with the older `brew tap rmoura98/yonder …` command? That keeps working too.)
 
-**Windows:** with [Scoop](https://scoop.sh):
+**Windows:** with winget, which comes with Windows 10 and 11:
+
+```powershell
+winget install RMoura98.Yonder
+```
+
+with [Scoop](https://scoop.sh):
 
 ```powershell
 scoop bucket add yonder https://github.com/RMoura98/scoop-bucket
