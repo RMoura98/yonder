@@ -65,11 +65,22 @@ body.open .s5 { transition-delay: .9s; }
 body.closing .stagger { opacity: 0; transform: translateY(-8px); filter: blur(6px); transition-delay: 0s; transition-duration: .4s; }
 
 #clock {
-  position: fixed; top: 22px; left: 0; right: 0; text-align: center;
-  font-size: 13px; font-weight: 600; opacity: .85; letter-spacing: .02em;
-  display: flex; justify-content: center; align-items: center; gap: 6px;
+  position: fixed; top: calc(var(--safe-top, 0px) + 18px); left: 0; right: 0;
+  display: flex; justify-content: center; pointer-events: none;
 }
-#clock svg { opacity: .8; }
+.clock-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 18px 8px 14px; border-radius: 999px;
+  background: rgba(10, 22, 28, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 6px 20px rgba(0, 0, 0, .18);
+  font-variant-numeric: tabular-nums;
+}
+.clock-pill svg { opacity: .82; flex: none; }
+.clock-time { font-size: clamp(15px, 1.25vw, 18px); font-weight: 650; letter-spacing: .01em; color: rgba(255, 255, 255, .95); }
+.clock-sep { opacity: .38; font-size: 14px; }
+.clock-date { font-size: clamp(13px, 1.05vw, 15px); font-weight: 500; color: rgba(255, 255, 255, .68); }
 
 #content {
   position: fixed; inset: 0;

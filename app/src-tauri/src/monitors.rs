@@ -37,6 +37,18 @@ pub fn best_match(candidates: &[Rect], want: Rect) -> Option<usize> {
         .map(|(i, _, _)| i)
 }
 
+/// Converts a Cocoa screen frame (bottom-left origin, logical points) into a
+/// top-left logical rectangle using the primary screen's height.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn cocoa_frame_to_rect(x: f64, y: f64, w: f64, h: f64, primary_h: f64) -> Rect {
+    (
+        x.round() as i32,
+        (primary_h - (y + h)).round() as i32,
+        w.max(0.0).round() as u32,
+        h.max(0.0).round() as u32,
+    )
+}
+
 /// Top-left for a floating window of `size` (physical) near the top of monitor `m`,
 /// centered or right-aligned. `scale` is that monitor's DPI scale.
 pub fn top_position(m: Rect, scale: f64, size: (u32, u32), align_right: bool) -> (i32, i32) {
@@ -133,6 +145,19 @@ mod tests {
     fn same_size_monitors_are_told_apart() {
         let caps = [(0, 0, 1920, 1080), (1920, 0, 1920, 1080)];
         assert_eq!(best_match(&caps, (1920, 0, 1920, 1080)), Some(1));
+    }
+
+    #[test]
+    fn cocoa_frames_convert_to_top_left_rects() {
+        // Primary MacBook Air display (1710x1107 logical)
+        let h0 = 1107.0;
+        assert_eq!(cocoa_frame_to_rect(0.0, 0.0, 1710.0, 1107.0, h0), (0, 0, 1710, 1107));
+        // External 1080p monitor stacked directly above the primary
+        assert_eq!(cocoa_frame_to_rect(0.0, 1107.0, 1920.0, 1080.0, h0), (0, -1080, 1920, 1080));
+        // External 1080p monitor to the right, top-aligned with the primary
+        assert_eq!(cocoa_frame_to_rect(1710.0, 27.0, 1920.0, 1080.0, h0), (1710, 0, 1920, 1080));
+        // External 1080p monitor to the left, bottom-aligned with the primary
+        assert_eq!(cocoa_frame_to_rect(-1920.0, 0.0, 1920.0, 1080.0, h0), (-1920, 27, 1920, 1080));
     }
 
     #[test]
