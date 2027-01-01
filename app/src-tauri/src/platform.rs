@@ -633,6 +633,25 @@ pub fn foreground_app_name(_scanner: &mut ProcessScanner) -> Option<String> {
     None
 }
 
+/// macOS background daemons that hold CoreAudio input streams for system
+/// features ("Hey Siri" / voice trigger, speaker echo-cancellation taps,
+/// Sound Recognition) rather than calls. Call-owning Apple processes such as
+/// `com.apple.avconferenced` (FaceTime), `com.apple.TelephonyUtilities`
+/// (Phone/Continuity) and `com.apple.WebKit.GPU` (Safari WebRTC) are kept.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_ignored_macos_audio_process(bundle_id: &str) -> bool {
+    matches!(
+        bundle_id,
+        "com.apple.CoreSpeech"
+            | "com.apple.Siri"
+            | "com.apple.assistantd"
+            | "com.apple.SiriNCService"
+            | "com.apple.accessibility.heard"
+            | "com.apple.audio.Core-Audio-Driver-Service.helper"
+            | "com.apple.audiomxd"
+    )
+}
+
 #[cfg(target_os = "macos")]
 pub fn mic_or_camera_in_use() -> bool {
     mac_av::mic_in_use() || mac_av::camera_in_use()
@@ -646,6 +665,8 @@ pub fn mic_or_camera_in_use() -> bool {
 /// in the process scan stays as an extra fallback.)
 #[cfg(target_os = "macos")]
 mod mac_av {
+    use core_foundation::base::TCFType;
+    use core_foundation::string::{CFString, CFStringRef};
     use std::os::raw::c_void;
 
     #[repr(C)]
@@ -667,6 +688,7 @@ mod mac_av {
     const STREAMS: u32 = fourcc(b"stm#"); // kAudioDevicePropertyStreams
     const RUNNING_SOMEWHERE: u32 = fourcc(b"gone"); // kAudioDevicePropertyDeviceIsRunningSomewhere (same value in CMIO)
     const PROCESS_LIST: u32 = fourcc(b"prs#"); // kAudioHardwarePropertyProcessObjectList (macOS 14.2+)
+    const PROCESS_BUNDLE_ID: u32 = fourcc(b"pbid"); // kAudioProcessPropertyBundleID (macOS 14.2+)
     const PROCESS_RUNNING_INPUT: u32 = fourcc(b"piri"); // kAudioProcessPropertyIsRunningInput (macOS 14.2+)
 
     #[link(name = "CoreAudio", kind = "framework")]
@@ -719,14 +741,44 @@ mod mac_av {
         data_fn(object, a, 4, &mut v as *mut u32 as *mut c_void) && v != 0
     }
 
+    unsafe fn audio_string(object: u32, a: &Address) -> Option<String> {
+        let mut ptr: CFStringRef = std::ptr::null();
+        let size = std::mem::size_of::<CFStringRef>() as u32;
+        if !audio_data(object, a, size, &mut ptr as *mut CFStringRef as *mut c_void) || ptr.is_null() {
+            return None;
+        }
+        // CoreAudio follows the Create Rule for CFString properties: caller releases.
+        Some(CFString::wrap_under_create_rule(ptr).to_string())
+    }
+
     /// True while any app is capturing audio input.
     pub fn mic_in_use() -> bool {
         unsafe {
             // macOS 14.2+: ask per client process whether it is running input.
             // Precise: a headset that is only playing audio does not count.
             if let Some(procs) = ids(audio_size, audio_data, SYSTEM_OBJECT, &addr(PROCESS_LIST, SCOPE_GLOBAL)) {
-                let a = addr(PROCESS_RUNNING_INPUT, SCOPE_GLOBAL);
-                return procs.iter().any(|p| flag(audio_data, *p, &a));
+                let running_input = addr(PROCESS_RUNNING_INPUT, SCOPE_GLOBAL);
+                let bundle_id = addr(PROCESS_BUNDLE_ID, SCOPE_GLOBAL);
+                let has_client = procs.iter().any(|p| {
+                    flag(audio_data, *p, &running_input)
+                        && audio_string(*p, &bundle_id)
+                            .as_deref()
+                            .map_or(true, |b| !super::is_ignored_macos_audio_process(b))
+                });
+                if !has_client {
+                    return false;
+                }
+                // Also require at least one input-capable device to be running so
+                // private output taps / AEC loopback streams don't look like a mic.
+                return ids(audio_size, audio_data, SYSTEM_OBJECT, &addr(DEVICES, SCOPE_GLOBAL))
+                    .map(|devs| {
+                        let running = addr(RUNNING_SOMEWHERE, SCOPE_GLOBAL);
+                        devs.iter().any(|d| {
+                            audio_size(*d, &addr(STREAMS, SCOPE_INPUT)).unwrap_or(0) > 0
+                                && flag(audio_data, *d, &running)
+                        })
+                    })
+                    .unwrap_or(true);
             }
             // Older macOS: input-only devices (built-in/USB mics). Duplex devices
             // (headsets) are skipped because "running" is also true while they
@@ -1168,6 +1220,33 @@ mod tests {
         assert!(super::is_known_game(r"C:\Games\Enshrouded\enshrouded.exe", &games));
         assert!(!super::is_known_game(r"C:\Windows\explorer.exe", &games));
         assert!(!super::is_known_game("", &games));
+    }
+
+    #[test]
+    fn ignores_macos_background_audio_daemons() {
+        use super::is_ignored_macos_audio_process;
+        assert!(is_ignored_macos_audio_process("com.apple.CoreSpeech"));
+        assert!(is_ignored_macos_audio_process("com.apple.Siri"));
+        assert!(is_ignored_macos_audio_process("com.apple.assistantd"));
+        assert!(is_ignored_macos_audio_process("com.apple.SiriNCService"));
+        assert!(is_ignored_macos_audio_process("com.apple.accessibility.heard"));
+        assert!(is_ignored_macos_audio_process("com.apple.audio.Core-Audio-Driver-Service.helper"));
+        assert!(is_ignored_macos_audio_process("com.apple.audiomxd"));
+        // Call-owning Apple processes and user apps must still count.
+        assert!(!is_ignored_macos_audio_process("com.apple.avconferenced"));
+        assert!(!is_ignored_macos_audio_process("com.apple.TelephonyUtilities"));
+        assert!(!is_ignored_macos_audio_process("com.apple.WebKit.GPU"));
+        assert!(!is_ignored_macos_audio_process("com.apple.FaceTime"));
+        assert!(!is_ignored_macos_audio_process("us.zoom.xos"));
+        assert!(!is_ignored_macos_audio_process("com.hnc.Discord"));
+        assert!(!is_ignored_macos_audio_process("com.google.Chrome"));
+        assert!(!is_ignored_macos_audio_process(""));
+    }
+
+    #[test]
+    #[ignore]
+    fn print_mic_camera_state() {
+        println!("mic_or_camera_in_use = {}", super::mic_or_camera_in_use());
     }
 
     #[test]
