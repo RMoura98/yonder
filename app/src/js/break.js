@@ -6,7 +6,10 @@ import { createExercises, wanted as exercisesWanted } from "./exercises.js";
 import { initI18n, applyI18n, t, tr, locale } from "./i18n.js";
 
 const $ = (id) => document.getElementById(id);
-const primary = new URLSearchParams(location.search).get("primary") === "1";
+const params = new URLSearchParams(location.search);
+const primary = params.get("primary") === "1";
+const safeTop = Math.max(0, Number(params.get("top")) || 0);
+if (safeTop > 0) document.documentElement.style.setProperty("--safe-top", `${safeTop}px`);
 let settings;
 let stopAnim = () => {};
 let ended = false;
@@ -47,7 +50,14 @@ function setTime(secs) {
 }
 
 function tickClock() {
-  $("clock").innerHTML = icon("schedule", 14) + new Date().toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  const now = new Date();
+  const loc = locale();
+  const el = $("clock");
+  if (!el.firstElementChild) {
+    el.innerHTML = `<span class="clock-pill">${icon("schedule", 17)}<span class="clock-time"></span><span class="clock-sep" aria-hidden="true">·</span><span class="clock-date"></span></span>`;
+  }
+  el.querySelector(".clock-time").textContent = now.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" });
+  el.querySelector(".clock-date").textContent = now.toLocaleDateString(loc, { weekday: "short", month: "short", day: "numeric" });
 }
 
 // ------------------------------------------------------------------ setup
@@ -61,7 +71,7 @@ async function init() {
   if (!primary) document.body.classList.add("secondary");
   await applyCustomCss();
   tickClock();
-  setInterval(tickClock, 10000);
+  setInterval(tickClock, 1000);
 
   const gentle = settings.break_style === "gentle";
   const split = settings.break_style === "split";
