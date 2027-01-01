@@ -61,6 +61,7 @@ pub fn rescale(size: (u32, u32), from_scale: f64, to_scale: f64) -> (u32, u32) {
 /// Converts a monitor's physical rectangle into logical points using its own DPI scale.
 /// Used on macOS so placing a window onto a monitor with a different scale factor never
 /// divides its coordinates by the primary monitor's scale.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn logical_rect(r: Rect, scale: f64) -> (f64, f64, f64, f64) {
     let k = if scale > 0.0 { scale } else { 1.0 };
     (r.0 as f64 / k, r.1 as f64 / k, r.2 as f64 / k, r.3 as f64 / k)
