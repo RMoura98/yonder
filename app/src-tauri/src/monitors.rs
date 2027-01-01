@@ -58,6 +58,29 @@ pub fn rescale(size: (u32, u32), from_scale: f64, to_scale: f64) -> (u32, u32) {
     ((size.0 as f64 * k).round() as u32, (size.1 as f64 * k).round() as u32)
 }
 
+/// Converts a monitor's physical rectangle into logical points using its own DPI scale.
+/// Used on macOS so placing a window onto a monitor with a different scale factor never
+/// divides its coordinates by the primary monitor's scale.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn logical_rect(r: Rect, scale: f64) -> (f64, f64, f64, f64) {
+    let k = if scale > 0.0 { scale } else { 1.0 };
+    (r.0 as f64 / k, r.1 as f64 / k, r.2 as f64 / k, r.3 as f64 / k)
+}
+
+/// Indices of the first occurrence of each distinct rectangle, dropping mirrored or
+/// duplicate monitor entries that would otherwise open stacked break windows.
+pub fn dedup_indices(rects: &[Rect]) -> Vec<usize> {
+    let mut seen = Vec::with_capacity(rects.len());
+    let mut out = Vec::with_capacity(rects.len());
+    for (i, &r) in rects.iter().enumerate() {
+        if !seen.contains(&r) {
+            seen.push(r);
+            out.push(i);
+        }
+    }
+    out
+}
+
 /// What to do when the monitor list changes while windows are open: indices into `have`
 /// to close (their monitor is gone) and indices into `now` to open (no window yet).
 pub fn diff(have: &[Rect], now: &[Rect]) -> (Vec<usize>, Vec<usize>) {
@@ -125,6 +148,19 @@ mod tests {
         assert_eq!(rescale((450, 150), 1.5, 1.0), (300, 100));
         assert_eq!(rescale((300, 100), 1.0, 1.0), (300, 100));
         assert_eq!(rescale((300, 100), 0.0, 2.0), (300, 100));
+    }
+
+    #[test]
+    fn logical_rect_uses_monitor_scale() {
+        assert_eq!(logical_rect((3420, 80, 3840, 2160), 2.0), (1710.0, 40.0, 1920.0, 1080.0));
+        assert_eq!(logical_rect((-1920, 140, 1920, 1080), 1.0), (-1920.0, 140.0, 1920.0, 1080.0));
+        assert_eq!(logical_rect((100, 200, 800, 600), 0.0), (100.0, 200.0, 800.0, 600.0));
+    }
+
+    #[test]
+    fn dedup_drops_duplicate_monitor_rects() {
+        assert_eq!(dedup_indices(&[PRIMARY, LEFT, PRIMARY, ABOVE, LEFT]), vec![0, 1, 3]);
+        assert_eq!(dedup_indices(&[]), Vec::<usize>::new());
     }
 
     #[test]
