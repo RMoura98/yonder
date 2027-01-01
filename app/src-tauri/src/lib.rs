@@ -615,7 +615,12 @@ fn open_break_window(app: &AppHandle, m: &tauri::Monitor, is_primary: bool, shot
         bw.next += 1;
         label
     };
-    let url = format!("break.html?primary={}", if is_primary { 1 } else { 0 });
+    let top_inset = platform::monitor_top_inset(rect_of(m), m.scale_factor());
+    let url = if top_inset > 0 {
+        format!("break.html?primary={}&top={top_inset}", if is_primary { 1 } else { 0 })
+    } else {
+        format!("break.html?primary={}", if is_primary { 1 } else { 0 })
+    };
     if let Some(s) = shot {
         state(app).snapshots.lock().unwrap().insert(label.clone(), s);
     }

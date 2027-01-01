@@ -1172,6 +1172,13 @@ mod tests {
 
     #[test]
     #[ignore]
+    fn print_monitor_top_inset() {
+        // Primary display at origin (scale 1.0 matches logical origin too)
+        println!("monitor_top_inset(primary) = {}", super::monitor_top_inset((0, 0, 1710, 1107), 1.0));
+    }
+
+    #[test]
+    #[ignore]
     fn print_fullscreen_state() {
         let mut s = super::ProcessScanner::new();
         println!("fullscreen_app_active = {}", super::fullscreen_app_active(&mut s));
@@ -1381,6 +1388,115 @@ pub fn order_back(window: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn order_back(window: &tauri::WebviewWindow) {
     let _ = window.show();
+}
+
+/// Top safe-area inset in logical pixels (CSS px) for the monitor at `rect`,
+/// e.g. the camera notch height on built-in MacBook displays (0 elsewhere).
+#[cfg(target_os = "macos")]
+pub fn monitor_top_inset(rect: crate::monitors::Rect, scale: f64) -> u32 {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send, sel, Encode, Encoding};
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct NSPoint {
+        x: f64,
+        y: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct NSSize {
+        width: f64,
+        height: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct NSRect {
+        origin: NSPoint,
+        size: NSSize,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct NSEdgeInsets {
+        top: f64,
+        left: f64,
+        bottom: f64,
+        right: f64,
+    }
+
+    unsafe impl Encode for NSPoint {
+        const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+    }
+    unsafe impl Encode for NSSize {
+        const ENCODING: Encoding = Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+    }
+    unsafe impl Encode for NSRect {
+        const ENCODING: Encoding = Encoding::Struct("CGRect", &[NSPoint::ENCODING, NSSize::ENCODING]);
+    }
+    unsafe impl Encode for NSEdgeInsets {
+        const ENCODING: Encoding =
+            Encoding::Struct("NSEdgeInsets", &[f64::ENCODING, f64::ENCODING, f64::ENCODING, f64::ENCODING]);
+    }
+
+    let want = if scale > 0.0 {
+        (
+            (rect.0 as f64 / scale).round() as i32,
+            (rect.1 as f64 / scale).round() as i32,
+            (rect.2 as f64 / scale).round() as u32,
+            (rect.3 as f64 / scale).round() as u32,
+        )
+    } else {
+        rect
+    };
+
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let screens: *mut AnyObject = msg_send![class!(NSScreen), screens];
+        if screens.is_null() {
+            return 0;
+        }
+        let count: usize = msg_send![screens, count];
+        if count == 0 {
+            return 0;
+        }
+        let first: *mut AnyObject = msg_send![screens, objectAtIndex: 0usize];
+        let first_frame: NSRect = msg_send![first, frame];
+        let primary_h = first_frame.size.height;
+
+        let mut rects = Vec::with_capacity(count);
+        let mut insets = Vec::with_capacity(count);
+        for i in 0..count {
+            let s: *mut AnyObject = msg_send![screens, objectAtIndex: i];
+            if s.is_null() {
+                continue;
+            }
+            let f: NSRect = msg_send![s, frame];
+            rects.push(crate::monitors::cocoa_frame_to_rect(
+                f.origin.x,
+                f.origin.y,
+                f.size.width,
+                f.size.height,
+                primary_h,
+            ));
+            let has_safe_area: bool = msg_send![s, respondsToSelector: sel!(safeAreaInsets)];
+            let top = if has_safe_area {
+                let e: NSEdgeInsets = msg_send![s, safeAreaInsets];
+                if e.top.is_finite() && e.top > 0.0 {
+                    e.top.ceil() as u32
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            insets.push(top);
+        }
+        crate::monitors::best_match(&rects, want).map(|i| insets[i]).unwrap_or(0)
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn monitor_top_inset(_rect: crate::monitors::Rect, _scale: f64) -> u32 {
+    0
 }
 
 // -------------------------------------------------------------- screenshots
