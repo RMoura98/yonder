@@ -71,6 +71,8 @@ struct TrayItems {
 struct BreakWins {
     /// Next number for a window label ("break-N"); labels are never reused within a run.
     next: usize,
+    /// Monotonic break id; prevents a delayed close from tearing down a newer break.
+    gen: u64,
     /// (label, monitor rectangle, is the primary's window)
     list: Vec<(String, monitors::Rect, bool)>,
 }
@@ -535,7 +537,11 @@ fn start_break_windows(app: &AppHandle) {
         return notify_break(app);
     }
     let mons = match app.available_monitors() {
-        Ok(m) if !m.is_empty() => m,
+        Ok(m) if !m.is_empty() => {
+            let rects: Vec<monitors::Rect> = m.iter().map(rect_of).collect();
+            let keep = monitors::dedup_indices(&rects);
+            keep.into_iter().map(|i| m[i].clone()).collect::<Vec<_>>()
+        }
         Ok(_) => return log_warn!("no monitors reported for the break"),
         Err(e) => return log_warn!("couldn't list monitors for the break: {e}"),
     };
@@ -565,11 +571,19 @@ fn start_break_windows(app: &AppHandle) {
             .join("; ")
     );
 
-    // a fresh break starts from a clean slate (stale windows from a crashed break included)
+    // a fresh break starts from a clean slate (stale or stray break-* windows included)
     {
         let st = state(app);
         let mut bw = st.break_wins.lock().unwrap();
-        for (label, _, _) in bw.list.drain(..) {
+        bw.gen = bw.gen.wrapping_add(1);
+        let mut to_close: Vec<String> = bw.list.drain(..).map(|(l, _, _)| l).collect();
+        for l in app.webview_windows().keys().filter(|l| l.starts_with("break-")) {
+            if !to_close.contains(l) {
+                to_close.push(l.clone());
+            }
+        }
+        drop(bw);
+        for label in to_close {
             close_window(app, &label);
         }
     }
@@ -637,11 +651,27 @@ fn open_break_window(app: &AppHandle, m: &tauri::Monitor, is_primary: bool, shot
         return;
     };
     state(app).break_wins.lock().unwrap().list.push((label, rect_of(m), is_primary));
-    // The window starts on the primary monitor; moving it to a monitor with another
-    // DPI scale can rescale it, so place, size, then place again.
-    let _ = w.set_position(*m.position());
-    let _ = w.set_size(*m.size());
-    let _ = w.set_position(*m.position());
+    // On macOS, tao's set_position/set_size with Physical coordinates divides by the
+    // window's *current* (primary) monitor scale factor instead of the target monitor's
+    // scale, which can misplace secondary-monitor windows onto the primary screen when
+    // monitors have different scales. Pass Logical coordinates derived from `m`'s own scale.
+    #[cfg(target_os = "macos")]
+    {
+        let (lx, ly, lw, lh) = monitors::logical_rect(rect_of(m), m.scale_factor());
+        let pos = tauri::LogicalPosition::new(lx, ly);
+        let size = tauri::LogicalSize::new(lw, lh);
+        let _ = w.set_position(pos);
+        let _ = w.set_size(size);
+        let _ = w.set_position(pos);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // The window starts on the primary monitor; moving it to a monitor with another
+        // DPI scale can rescale it, so place, size, then place again.
+        let _ = w.set_position(*m.position());
+        let _ = w.set_size(*m.size());
+        let _ = w.set_position(*m.position());
+    }
     // Native fullscreen covers the monitor pixel-exactly (no stray borders), which
     // keeps the split-screen illusion seamless. macOS fullscreen would open a new
     // Space with an animation, so there we keep the borderless, monitor-sized window.
@@ -671,6 +701,8 @@ fn sync_break_windows(app: &AppHandle) {
     if mons.is_empty() {
         return; // mid-reconfiguration; try again next tick
     }
+    let rects: Vec<monitors::Rect> = mons.iter().map(rect_of).collect();
+    let mons: Vec<tauri::Monitor> = monitors::dedup_indices(&rects).into_iter().map(|i| mons[i].clone()).collect();
     let primary = primary_rect(app, &mons);
     let now: Vec<monitors::Rect> = mons.iter().map(rect_of).collect();
     let (have, had_primary): (Vec<monitors::Rect>, Option<monitors::Rect>) = {
@@ -715,20 +747,26 @@ fn sync_break_windows(app: &AppHandle) {
 
 fn end_break_windows(app: &AppHandle, delay_ms: u64) {
     let _ = app.emit("break-ending", delay_ms);
+    let gen = state(app).break_wins.lock().unwrap().gen;
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(delay_ms));
-        let labels: Vec<String> = app
-            .webview_windows()
-            .keys()
-            .filter(|l| l.starts_with("break-"))
-            .cloned()
-            .collect();
+        let labels: Vec<String> = {
+            let st = state(&app);
+            let mut bw = st.break_wins.lock().unwrap();
+            if bw.gen != gen {
+                return; // a newer break already started
+            }
+            st.snapshots.lock().unwrap().clear();
+            let mut labels: Vec<String> = bw.list.drain(..).map(|(l, _, _)| l).collect();
+            if app.get_webview_window("break-sound").is_some() {
+                labels.push("break-sound".into());
+            }
+            labels
+        };
         for l in labels {
             close_window(&app, &l);
         }
-        state(&app).snapshots.lock().unwrap().clear();
-        state(&app).break_wins.lock().unwrap().list.clear();
         restore_after_focus(&app);
     });
 }
