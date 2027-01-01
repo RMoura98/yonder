@@ -1,0 +1,96 @@
+name: Update winget package
+
+# When a release is published, copy the newest RMoura98.Yonder manifest in
+# microsoft/winget-pkgs to the new version (installer URL, checksum, date) and open
+# a pull request there if WINGET_TOKEN is set. See packaging/winget/README.md.
+on:
+  release:
+    types: [released] # not pre-releases
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to package (e.g. v1.0.15)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency: winget
+
+jobs:
+  winget:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      UPSTREAM: microsoft/winget-pkgs
+      FORK: RMoura98/winget-pkgs
+      DIR: manifests/r/RMoura98/Yonder
+    steps:
+      - name: Write the manifests
+        id: manifests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VER="${TAG#v}"
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Unexpected tag $TAG"; exit 1; }
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+          OLD=$(gh api "repos/$UPSTREAM/contents/$DIR" --jq '.[] | select(.type == "dir") | .name' | sort -V | tail -n1)
+          if [ "$(printf '%s\n' "$OLD" "$VER" | sort -V | tail -n1)" = "$OLD" ]; then
+            echo "winget already has $OLD; nothing to do for $VER."
+            exit 0
+          fi
+
+          EXE="Yonder_${VER}_x64-setup.exe"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$EXE" --dir dist
+          SHA=$(sha256sum "dist/$EXE" | cut -d' ' -f1 | tr a-f A-F)
+          DATE=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json publishedAt --jq '.publishedAt[:10]')
+
+          mkdir -p manifests
+          for f in installer.yaml locale.en-US.yaml yaml; do
+            curl -fsSL "https://raw.githubusercontent.com/$UPSTREAM/master/$DIR/$OLD/RMoura98.Yonder.$f" |
+              sed -e "s/${OLD//./\\.}/$VER/g" \
+                  -e "s/^ReleaseDate: .*/ReleaseDate: $DATE/" \
+                  -e "s/^\( *InstallerSha256: \).*/\1$SHA/" > "manifests/RMoura98.Yonder.$f"
+          done
+          # A moderator may have restructured the manifest: don't submit one that wasn't filled in.
+          grep -q "/$TAG/$EXE" manifests/RMoura98.Yonder.installer.yaml
+          grep -q "$SHA" manifests/RMoura98.Yonder.installer.yaml
+          cat manifests/*
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Open the pull request
+        if: ${{ steps.manifests.outputs.ready == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          VER: ${{ steps.manifests.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::WINGET_TOKEN is not set; winget was not updated. See packaging/winget/README.md."
+            exit 0
+          fi
+          BRANCH="RMoura98.Yonder-$VER"
+
+          PR=$(gh api "repos/$UPSTREAM/pulls?state=all&head=${FORK%%/*}:$BRANCH" --jq '.[0].html_url // empty')
+          if [ -n "$PR" ]; then echo "Already submitted: $PR"; exit 0; fi
+
+          # One commit on top of the fork's own master, so the fork never needs syncing.
+          BASE=$(gh api "repos/$FORK/git/ref/heads/master" --jq .object.sha)
+          TREE=$(for f in manifests/*; do
+              jq -n --arg path "$DIR/$VER/$(basename "$f")" --rawfile content "$f" \
+                '{path: $path, mode: "100644", type: "blob", content: $content}'
+            done | jq -s --arg base "$BASE" '{base_tree: $base, tree: .}' |
+            gh api "repos/$FORK/git/trees" --input - --jq .sha)
+          COMMIT=$(gh api "repos/$FORK/git/commits" -f message="Update: RMoura98.Yonder to $VER" \
+            -f tree="$TREE" -f "parents[]=$BASE" --jq .sha)
+          gh api "repos/$FORK/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$COMMIT" --silent ||
+            gh api -X PATCH "repos/$FORK/git/refs/heads/$BRANCH" -f sha="$COMMIT" -F force=true --silent
+
+          BODY="Updates RMoura98.Yonder to $VER. Release notes: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG
+
+          Submitted by the Yonder release workflow, from the previous version's manifest."
+          PR=$(gh api "repos/$UPSTREAM/pulls" -f title="Update: RMoura98.Yonder to $VER" \
+            -f head="${FORK%%/*}:$BRANCH" -f base=master -f body="$BODY" --jq .html_url)
+          echo "Opened $PR" | tee -a "$GITHUB_STEP_SUMMARY"
