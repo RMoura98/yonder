@@ -367,6 +367,8 @@
   "Backup file looks good. Click Import again within 10 seconds to replace your current settings.": "ファイルは有効です。10秒以内にもう一度「読み込む」をクリックすると現在の設定が置き換わります。",
   "Settings exported": "設定を書き出しました",
   "Settings imported": "設定を読み込みました",
+  "Settings imported, except its shell commands. Add the ones you trust under Automation.": "シェルコマンドを除いて設定を読み込みました。信頼できるものは「自動化」で追加してください。",
+  "That doesn't look like an image.": "画像ファイルではないようです。",
   "That isn't a Yonder settings file.": "Yonder の設定ファイルではありません。",
   "That backup is too large.": "このバックアップは大きすぎます。",
   "This backup was made by a newer Yonder. Update Yonder and try again.": "このバックアップは新しいバージョンの Yonder で作成されました。Yonder を更新してからもう一度お試しください。",

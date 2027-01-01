@@ -367,6 +367,8 @@
   "Backup file looks good. Click Import again within 10 seconds to replace your current settings.": "O ficheiro de cópia está válido. Clica em Importar de novo nos próximos 10 segundos para substituir as definições atuais.",
   "Settings exported": "Definições exportadas",
   "Settings imported": "Definições importadas",
+  "Settings imported, except its shell commands. Add the ones you trust under Automation.": "Definições importadas, exceto os comandos de shell. Adiciona os que consideras seguros em Automação.",
+  "That doesn't look like an image.": "Isso não parece ser uma imagem.",
   "That isn't a Yonder settings file.": "Isso não é um ficheiro de definições do Yonder.",
   "That backup is too large.": "Essa cópia é demasiado grande.",
   "This backup was made by a newer Yonder. Update Yonder and try again.": "Esta cópia foi feita por um Yonder mais recente. Atualiza o Yonder e tenta de novo.",

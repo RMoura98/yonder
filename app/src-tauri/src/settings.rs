@@ -490,7 +490,8 @@ pub fn validate_css(text: &str) -> Result<String, String> {
 /// backup. Comments are skipped and CSS escapes decoded first, so `u\72l(` and
 /// `@\69mport` are caught too. Errs on the side of rejecting.
 fn css_loads_other_files(css: &str) -> bool {
-    let chars: Vec<char> = css.chars().collect();
+    // the same newline clean-up browsers do first, so a line continuation can't hide an address
+    let chars: Vec<char> = css.replace("\r\n", "\n").replace(['\r', '\x0c'], "\n").chars().collect();
     let mut i = 0;
     // Decodes one escape starting after the backslash at `chars[i]`; returns the char.
     let escape = |i: &mut usize| -> Option<char> {
@@ -569,6 +570,18 @@ fn css_loads_other_files(css: &str) -> bool {
     strings.iter().any(|s| !s.starts_with("data:") && (s.contains("://") || s.starts_with("//")))
 }
 
+/// True for a plain base64 image data URL: what the image picker makes, and nothing that
+/// could break out of the `url(...)` the pages put it in.
+pub fn valid_image_data_url(url: &str) -> bool {
+    let Some((subtype, data)) = url.strip_prefix("data:image/").and_then(|r| r.split_once(";base64,")) else {
+        return false;
+    };
+    !subtype.is_empty()
+        && subtype.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        && !data.is_empty()
+        && data.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+}
+
 /// The name shown in Settings for a stored stylesheet.
 pub fn css_display_name(name: &str) -> String {
     let n: String = name.trim().chars().filter(|c| !c.is_control()).take(60).collect();
@@ -621,6 +634,9 @@ pub struct Backup {
     pub sounds: Vec<BackupSound>,
     /// The break screen stylesheet, if one is set.
     pub css: Option<String>,
+    /// The file had shell commands, which were dropped (see `sanitize`).
+    #[serde(skip)]
+    pub had_hooks: bool,
 }
 
 /// Parses and sanitises a backup. Errors are English keys translated by the UI.
@@ -648,6 +664,16 @@ impl Backup {
         let s = &mut self.settings;
         s.migrate();
         s.wellness.custom.truncate(5);
+        // A backup can come from someone else, and hooks run as shell commands: never take
+        // them from the file. `import_settings` keeps the ones already set on this computer.
+        let hooks = std::mem::take(&mut s.hooks);
+        self.had_hooks = [&hooks.on_break_start, &hooks.on_break_end].iter().any(|h| !h.trim().is_empty());
+        let sc = &mut s.shortcuts;
+        for keys in [&mut sc.take_break, &mut sc.toggle_pause, &mut sc.skip_break, &mut sc.snooze, &mut sc.toggle_focus] {
+            if keys.trim().parse::<tauri_plugin_global_shortcut::Shortcut>().is_err() {
+                keys.clear();
+            }
+        }
         // keep only sounds that came with a valid id and real audio
         let mut seen = HashSet::new();
         self.sounds.retain(|c| {
@@ -671,7 +697,7 @@ impl Backup {
                 r.sound = "none".into();
             }
         }
-        if !self.background.as_deref().map(|b| b.starts_with("data:image/")).unwrap_or(false) {
+        if !self.background.as_deref().is_some_and(valid_image_data_url) {
             self.background = None;
         }
         s.has_image = self.background.is_some();
@@ -740,6 +766,58 @@ mod tests {
         assert_eq!(b.settings.custom_sounds.len(), 1);
         assert_eq!(b.settings.sound, "file:s1");
         assert_eq!(b.settings.wellness.posture.sound, "none");
+    }
+
+    #[test]
+    fn hooks_never_come_from_a_backup() {
+        let b = parse_backup(&backup_json(r#","hooks":{"on_break_start":"echo a","on_break_end":"echo b"}"#, "")).unwrap();
+        assert!(b.settings.hooks.on_break_start.is_empty() && b.settings.hooks.on_break_end.is_empty());
+        assert!(b.had_hooks);
+        assert!(!parse_backup(&backup_json(r#","hooks":{"on_break_start":" "}"#, "")).unwrap().had_hooks);
+        assert!(!parse_backup(&backup_json(r#","had_hooks":true"#, r#","had_hooks":true"#)).unwrap().had_hooks);
+    }
+
+    #[test]
+    fn backup_shortcuts_must_be_real_shortcuts() {
+        let json = backup_json(
+            r#","shortcuts_opt_in":true,"shortcuts":{"skip_break":"<img src=x onerror=alert(1)>","snooze":"CmdOrCtrl+Alt+S","take_break":"F9","toggle_pause":"CmdOrCtrl+Shift+ArrowUp","toggle_focus":"Alt+<b>"}"#,
+            "",
+        );
+        let sc = parse_backup(&json).unwrap().settings.shortcuts;
+        assert_eq!((sc.skip_break.as_str(), sc.toggle_focus.as_str()), ("", ""));
+        assert_eq!((sc.snooze.as_str(), sc.take_break.as_str()), ("CmdOrCtrl+Alt+S", "F9"));
+        assert_eq!(sc.toggle_pause, "CmdOrCtrl+Shift+ArrowUp");
+    }
+
+    #[test]
+    fn backgrounds_must_be_plain_image_data_urls() {
+        for ok in ["data:image/png;base64,iVBORw0KGgo=", "data:image/svg+xml;base64,PHN2Zy8+", "data:image/x-icon;base64,AA/+"] {
+            assert!(valid_image_data_url(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "data:image/png,x), url(https://example.com/a",
+            "data:image/png;base64,AAAA), url(https://example.com/a",
+            "data:image/png;base64,AA\nAA",
+            "data:image/png;base64,",
+            "data:image/);base64,AAAA",
+            "data:text/html;base64,AAAA",
+            "https://example.com/a.png",
+        ] {
+            assert!(!valid_image_data_url(bad), "{bad}");
+        }
+        let b = parse_backup(&backup_json(r#","background":"image""#, r#","background":"data:image/png,x), url(https://example.com/a""#)).unwrap();
+        assert!(b.background.is_none() && !b.settings.has_image);
+        assert_eq!(b.settings.background, "blur");
+    }
+
+    #[test]
+    fn css_line_continuations_cant_hide_an_address() {
+        for nl in ["\n", "\r\n", "\r", "\x0c"] {
+            let css = format!("body{{background:image-set(\"ht\\{nl}tps://example.com/a.png\" 1x)}}");
+            assert!(validate_css(&css).is_err(), "{nl:?}");
+        }
+        assert!(validate_css("body {\r\n  color: red;\r\n}\r\n").is_ok());
     }
 
     #[test]

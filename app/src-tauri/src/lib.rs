@@ -1059,6 +1059,26 @@ fn run_links(app: &AppHandle, urls: Vec<String>) {
 
 // ================================================================== commands
 
+/// What the windows other than Settings may call. They only show things and press buttons
+/// like "skip", so changing settings, files, links and updates is left to Settings.
+const OVERLAY_COMMANDS: &[&str] = &[
+    "action",
+    "fit_window",
+    "get_background",
+    "get_break_css",
+    "get_custom_sound",
+    "get_screenshot",
+    "get_settings",
+    "get_state",
+    "get_stats",
+    "platform_name",
+    "take_reminders",
+];
+
+fn command_allowed(window: &str, command: &str) -> bool {
+    window == "settings" || OVERLAY_COMMANDS.contains(&command)
+}
+
 #[tauri::command]
 async fn get_settings(app: AppHandle) -> Settings {
     state(&app).core.lock().unwrap().settings.clone()
@@ -1131,6 +1151,9 @@ async fn save_background(app: AppHandle, data_url: String) -> Result<(), String>
     if data_url.len() > 25_000_000 {
         return Err("Image is too large (max ~18 MB).".into());
     }
+    if !settings::valid_image_data_url(&data_url) {
+        return Err("That doesn't look like an image.".into());
+    }
     if let Some(dir) = st.paths.background.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -1139,7 +1162,8 @@ async fn save_background(app: AppHandle, data_url: String) -> Result<(), String>
 
 #[tauri::command]
 async fn get_background(app: AppHandle) -> Option<String> {
-    std::fs::read_to_string(&state(&app).paths.background).ok()
+    // checked again here: older versions stored whatever a backup contained
+    std::fs::read_to_string(&state(&app).paths.background).ok().filter(|u| settings::valid_image_data_url(u))
 }
 
 // --------------------------------------------------------- break screen theme
@@ -1164,7 +1188,7 @@ async fn get_break_css(app: AppHandle) -> Option<String> {
     if st.core.lock().unwrap().settings.break_css.is_empty() {
         return None;
     }
-    std::fs::read_to_string(&st.paths.break_css).ok()
+    std::fs::read_to_string(&st.paths.break_css).ok().filter(|css| settings::validate_css(css).is_ok())
 }
 
 /// Goes back to the built-in look.
@@ -1190,6 +1214,7 @@ async fn export_settings(app: AppHandle) -> Result<String, String> {
     let sounds = settings
         .custom_sounds
         .iter()
+        .filter(|c| valid_sound_id(&c.id))
         .filter_map(|c| {
             let data_url = std::fs::read_to_string(st.paths.sounds.join(format!("{}.txt", c.id))).ok()?;
             Some(settings::BackupSound { id: c.id.clone(), name: c.name.clone(), data_url })
@@ -1202,6 +1227,7 @@ async fn export_settings(app: AppHandle) -> Result<String, String> {
         background,
         sounds,
         css,
+        had_hooks: false,
     };
     serde_json::to_string_pretty(&backup).map_err(|e| e.to_string())
 }
@@ -1215,10 +1241,12 @@ async fn check_backup(text: String) -> Result<serde_json::Value, String> {
         "sounds": b.sounds.len(),
         "image": b.background.is_some(),
         "css": b.css.is_some(),
+        "hooks": b.had_hooks,
     }))
 }
 
-/// Replaces the current settings, custom sounds and background with a backup's.
+/// Replaces the current settings, custom sounds and background with a backup's. Shell
+/// hooks are the exception: this computer keeps its own, never the file's.
 #[tauri::command]
 async fn import_settings(app: AppHandle, text: String) -> Result<Settings, String> {
     let b = settings::parse_backup(&text)?;
@@ -1259,6 +1287,7 @@ async fn import_settings(app: AppHandle, text: String) -> Result<Settings, Strin
     for c in &b.sounds {
         std::fs::write(st.paths.sounds.join(format!("{}.txt", c.id)), &c.data_url).map_err(|e| e.to_string())?;
     }
+    b.settings.hooks = st.core.lock().unwrap().settings.hooks.clone();
     apply_settings(&app, b.settings);
     Ok(state(&app).core.lock().unwrap().settings.clone())
 }
@@ -2064,6 +2093,40 @@ fn setup_deep_links(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let commands: Box<dyn Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
+        get_settings,
+        save_settings,
+        get_state,
+        get_stats,
+        reset_stats,
+        action,
+        get_screenshot,
+        export_settings,
+        check_backup,
+        import_settings,
+        save_background,
+        get_background,
+        save_break_css,
+        get_break_css,
+        clear_break_css,
+        add_custom_sound,
+        get_custom_sound,
+        remove_custom_sound,
+        take_reminders,
+        get_evening_status,
+        fit_window,
+        open_url,
+        platform_name,
+        check_updates_now,
+        get_update,
+        skip_update,
+        install_update,
+        app_version,
+        open_logs_folder,
+        screen_access,
+        request_screen_access,
+        take_resume
+    ]);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let parsed = cli::parse_args(args.get(1..).unwrap_or(&[]));
@@ -2158,40 +2221,15 @@ pub fn run() {
             run_commands(&handle, "command-line", &parsed);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            get_settings,
-            save_settings,
-            get_state,
-            get_stats,
-            reset_stats,
-            action,
-            get_screenshot,
-            export_settings,
-            check_backup,
-            import_settings,
-            save_background,
-            get_background,
-            save_break_css,
-            get_break_css,
-            clear_break_css,
-            add_custom_sound,
-            get_custom_sound,
-            remove_custom_sound,
-            take_reminders,
-            get_evening_status,
-            fit_window,
-            open_url,
-            platform_name,
-            check_updates_now,
-            get_update,
-            skip_update,
-            install_update,
-            app_version,
-            open_logs_folder,
-            screen_access,
-            request_screen_access,
-            take_resume
-        ])
+        .invoke_handler(move |invoke| {
+            let (window, command) = (invoke.message.webview_ref().label(), invoke.message.command());
+            if !command_allowed(window, command) {
+                log_warn!("refused '{command}' from the {window} window");
+                invoke.resolver.reject("not allowed from this window");
+                return true;
+            }
+            commands(invoke)
+        })
         .build(tauri::generate_context!())
         .expect("error while building Yonder")
         .run(|app, event| {
@@ -2210,7 +2248,18 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::menu_status;
+    use super::{command_allowed, menu_status};
+
+    #[test]
+    fn only_settings_can_change_things() {
+        for cmd in ["save_settings", "import_settings", "export_settings", "save_background", "save_break_css", "install_update", "open_url", "open_logs_folder"] {
+            assert!(command_allowed("settings", cmd));
+            for w in ["break-0", "break-sound", "popover", "prebreak", "alert", "cursor", "reminders"] {
+                assert!(!command_allowed(w, cmd), "{w} {cmd}");
+            }
+        }
+        assert!(command_allowed("break-3", "action") && command_allowed("popover", "get_state"));
+    }
 
     #[test]
     fn tray_menu_shows_the_first_sentence() {

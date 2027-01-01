@@ -367,6 +367,8 @@
   "Backup file looks good. Click Import again within 10 seconds to replace your current settings.": "Backup file looks good. Click Import again within 10 seconds to replace your current settings.",
   "Settings exported": "Settings exported",
   "Settings imported": "Settings imported",
+  "Settings imported, except its shell commands. Add the ones you trust under Automation.": "Settings imported, except its shell commands. Add the ones you trust under Automation.",
+  "That doesn't look like an image.": "That doesn't look like an image.",
   "That isn't a Yonder settings file.": "That isn't a Yonder settings file.",
   "That backup is too large.": "That backup is too large.",
   "This backup was made by a newer Yonder. Update Yonder and try again.": "This backup was made by a newer Yonder. Update Yonder and try again.",

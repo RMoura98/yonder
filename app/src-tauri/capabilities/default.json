@@ -1,8 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for all Yonder windows",
-  "windows": ["*"],
+  "description": "Permissions for the Settings window",
+  "windows": [
+    "settings"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-close",

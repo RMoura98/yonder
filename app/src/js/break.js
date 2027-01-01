@@ -242,8 +242,10 @@ function render(s) {
   }
   if (settings.break_style === "gentle") {
     const acc = settings.shortcuts?.skip_break;
-    if (acc) hint.innerHTML = t("Skip from the tray or press {keys}", { keys: `<kbd>${prettyAccel(acc)}</kbd>` });
-    else hint.textContent = t("Skip from the tray menu");
+    if (acc) {
+      hint.innerHTML = t("Skip from the tray or press {keys}", { keys: "<kbd></kbd>" });
+      hint.querySelector("kbd").textContent = prettyAccel(acc); // plain text, never markup
+    } else hint.textContent = t("Skip from the tray menu");
   } else if (s.can_end) hint.innerHTML = t("Press <kbd>Esc</kbd> to end the break");
   else if (firm) hint.innerHTML = t("Hold <kbd>Esc</kbd> to skip");
   else if (s.can_skip) hint.innerHTML = t("Press <kbd>Esc</kbd> twice to skip");

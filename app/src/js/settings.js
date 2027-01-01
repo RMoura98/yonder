@@ -53,13 +53,13 @@ function save() {
   refreshVisibility();
   refreshSummaries();
 }
-function toast(msg) {
+function toast(msg, ms = 1800) {
   let t = $(".toast");
   if (!t) document.body.appendChild((t = Object.assign(document.createElement("div"), { className: "toast" })));
   t.textContent = msg;
   t.classList.add("on");
   clearTimeout(t._h);
-  t._h = setTimeout(() => t.classList.remove("on"), 1800);
+  t._h = setTimeout(() => t.classList.remove("on"), ms);
 }
 const el = (html) => {
   const t = document.createElement("template");
@@ -529,7 +529,7 @@ function initScreen() {
         save();
         toast(t("Background image saved"));
       } catch (err) {
-        toast(String(err));
+        toast(t(String(err)));
       }
     };
     r.readAsDataURL(f);
@@ -1020,6 +1020,7 @@ function initStats() {
 
 // ----------------------------------------------------------------- backup
 let pendingImport = null;
+let pendingHooks = false; // the file had shell commands, which are never imported
 let importTimer;
 function resetImportButton() {
   pendingImport = null;
@@ -1045,13 +1046,14 @@ function initBackup() {
   importBtn.onclick = async () => {
     if (!pendingImport) return $("#importFile").click();
     // second click within 10 s confirms (no modal dialog)
-    const text = pendingImport;
+    const text = pendingImport, hooks = pendingHooks;
     resetImportButton();
     try {
       S = await invoke("import_settings", { text });
       applyTheme(S.theme);
       await relocalize(); // rebuild every page from the imported settings
-      toast(t("Settings imported"));
+      if (hooks) toast(t("Settings imported, except its shell commands. Add the ones you trust under Automation."), 8000);
+      else toast(t("Settings imported"));
     } catch (e) {
       toast(tr(String(e)));
     }
@@ -1062,8 +1064,9 @@ function initBackup() {
     if (!f) return;
     try {
       const text = await f.text();
-      await invoke("check_backup", { text });
+      const info = await invoke("check_backup", { text });
       pendingImport = text;
+      pendingHooks = info.hooks;
       importBtn.textContent = t("Click again to replace your settings");
       toast(t("Backup file looks good. Click Import again within 10 seconds to replace your current settings."));
       clearTimeout(importTimer);
