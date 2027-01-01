@@ -8,6 +8,8 @@ const LATEST_URL: &str = "https://api.github.com/repos/RMoura98/yonder/releases/
 /// The updater manifest (same URL as the updater plugin's endpoint in tauri.conf.json).
 const MANIFEST_URL: &str = "https://github.com/RMoura98/yonder/releases/latest/download/latest.json";
 
+const RELEASES_PAGE: &str = "https://github.com/RMoura98/yonder/releases";
+
 /// latest.json describes `version` and has a signed download for this OS and architecture.
 fn manifest_has(m: &serde_json::Value, version: &str, os: &str, arch: &str) -> bool {
     let os = match os {
@@ -84,6 +86,11 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     }
 }
 
+/// The release page to open: GitHub's link when it is in Yonder's repository.
+fn release_page(html_url: &str) -> &str {
+    if html_url.starts_with(RELEASES_PAGE) { html_url } else { RELEASES_PAGE }
+}
+
 /// Returns the latest release if it's newer than `current`.
 pub fn fetch_latest(current: &str) -> Result<Option<UpdateInfo>, String> {
     let agent = ureq::AgentBuilder::new()
@@ -106,7 +113,7 @@ pub fn fetch_latest(current: &str) -> Result<Option<UpdateInfo>, String> {
         return Ok(None);
     }
     let tag = json["tag_name"].as_str().unwrap_or_default();
-    let url = json["html_url"].as_str().unwrap_or_default();
+    let url = release_page(json["html_url"].as_str().unwrap_or_default());
     if tag.is_empty() || !is_newer(tag, current) {
         return Ok(None);
     }
@@ -133,7 +140,15 @@ pub fn fetch_latest(current: &str) -> Result<Option<UpdateInfo>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{classify, is_newer, manifest_has};
+    use super::{classify, is_newer, manifest_has, release_page, RELEASES_PAGE};
+
+    #[test]
+    fn release_links_stay_in_the_repository() {
+        let ok = "https://github.com/RMoura98/yonder/releases/tag/v1.0.16";
+        assert_eq!(release_page(ok), ok);
+        assert_eq!(release_page("https://example.com/yonder/releases"), RELEASES_PAGE);
+        assert_eq!(release_page(""), RELEASES_PAGE);
+    }
 
     #[test]
     fn update_now_needs_a_signed_entry_for_this_platform() {

@@ -162,6 +162,16 @@ mod idle_tests {
     use super::*;
 
     #[test]
+    fn only_plain_https_links_open() {
+        use super::is_web_link;
+        assert!(is_web_link("https://github.com/RMoura98/yonder/releases/tag/v1.0.16"));
+        assert!(is_web_link("https://github.com/sponsors/RMoura98"));
+        for bad in ["http://a.com", "file:///etc/passwd", "https://", "https:///x", "https://a.com/\r", "https://a.com/\0", "https://a.com/;x", "https://a.com/<", "https://a.com/a b", "https://a.com/?a&b", "https://-x"] {
+            assert!(!is_web_link(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn parses_gdbus_output() {
         assert_eq!(parse_gdbus_millis("(uint64 5230,)
 "), Some(5230));
@@ -1237,9 +1247,17 @@ pub fn taskbar_is_light() -> bool {
 
 // --------------------------------------------------------------- open a URL
 
+/// An https URL made only of characters that mean nothing special to any OS's opener.
+fn is_web_link(url: &str) -> bool {
+    url.strip_prefix("https://").is_some_and(|rest| {
+        rest.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~:/?#@=+,%".contains(&b))
+    })
+}
+
 /// Opens an https URL in the default browser.
 pub fn open_url(url: &str) {
-    if !url.starts_with("https://") || url.contains(['"', '\'', ' ', '\n', '&', '|', '^']) {
+    if !is_web_link(url) {
         return;
     }
     #[cfg(windows)]
