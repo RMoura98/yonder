@@ -542,7 +542,8 @@ fn start_break_windows(app: &AppHandle) {
     let needs_shot = {
         let st = state(app);
         let s = &st.core.lock().unwrap().settings;
-        s.break_style == "split" || (s.break_style != "gentle" && s.background == "blur")
+        (s.break_style == "split" || (s.break_style != "gentle" && s.background == "blur"))
+            && platform::screen_access()
     };
     let primary = primary_rect(app, &mons);
     log_info!(

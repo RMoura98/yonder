@@ -1578,6 +1578,13 @@ pub fn screenshots_for(wanted: &[(crate::monitors::Rect, f64)]) -> Vec<Option<St
     use base64::Engine;
     use image::{codecs::jpeg::JpegEncoder, DynamicImage};
 
+    // On macOS, calling xcap without Screen Recording permission triggers the
+    // system permission dialog on every break. Skip capture silently until the
+    // user explicitly allows it in Settings.
+    if !screen_access() {
+        return vec![None; wanted.len()];
+    }
+
     let Ok(displays) = xcap::Monitor::all() else {
         return vec![None; wanted.len()];
     };
@@ -1802,6 +1809,14 @@ mod linux_shot {
 #[cfg(test)]
 mod shot_tests {
     use super::*;
+
+    #[test]
+    fn skips_screenshots_without_screen_access() {
+        if !screen_access() {
+            let out = screenshots_for(&[((0, 0, 1920, 1080), 2.0), ((1920, 0, 1920, 1080), 1.0)]);
+            assert_eq!(out, vec![None, None]);
+        }
+    }
 
     #[test]
     fn crops_per_monitor_with_scaling() {
