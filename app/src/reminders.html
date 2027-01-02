@@ -10,9 +10,13 @@
     #wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 20px; width: max-content; margin: 0 auto; }
 
     /* ---------- the liquid glass widgets (posture + blink) */
+    .widget { position: relative; display: flex; flex-direction: column; align-items: center; }
+    .widget.small { zoom: .82; }
+    .widget.large { zoom: 1.2; }
+    .widget.clickable { cursor: pointer; }
     .stage { position: relative; width: 112px; flex: none; }
-    .stage.posture { height: 196px; }
-    .stage.blink { height: 112px; }
+    .stage.posture { height: 184px; }
+    .stage.blink { height: 100px; }
     .tube {
       position: absolute; left: 50%; transform: translateX(-50%);
       width: 8px; height: 8px; top: 0; opacity: 0; border-radius: 999px; overflow: hidden;
@@ -32,14 +36,26 @@
     .orb .shaft { stroke-dasharray: 1; stroke-dashoffset: 1; }
     .orb .chev { opacity: 0; }
     .eye { transform-box: fill-box; transform-origin: center; }
-    .stage.clickable { cursor: pointer; }
+    .widget-footer { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .widget.posture .widget-footer { margin-top: -96px; position: relative; z-index: 1; }
+    .widget.blink .widget-footer { margin-top: -4px; position: relative; z-index: 1; }
+    .widget-caption {
+      opacity: 0; text-align: center; max-width: 240px;
+      padding: 5px 13px; border-radius: 999px;
+      background: rgba(7, 30, 34, .62); backdrop-filter: blur(16px) saturate(1.5);
+      border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 4px 12px rgba(0, 0, 0, .24);
+      color: rgba(255, 255, 255, .96); font-size: 12.5px; font-weight: 600; line-height: 1.3;
+      white-space: nowrap;
+    }
+    .widget-sub { display: block; font-size: 11px; font-weight: 450; color: rgba(255, 255, 255, .74); margin-top: 2px; white-space: normal; }
     .done-pill {
-      position: absolute; left: 50%; bottom: -2px; transform: translateX(-50%); opacity: 0;
-      border: 0; border-radius: 999px; padding: 4px 11px; font-size: 11.5px; font-weight: 650; white-space: nowrap;
-      color: #fff; background: rgba(7, 30, 34, .62); backdrop-filter: blur(12px);
+      opacity: 0; pointer-events: none;
+      border: 1px solid rgba(255, 255, 255, .16); border-radius: 999px;
+      padding: 4px 12px; font-size: 11.5px; font-weight: 650; white-space: nowrap;
+      color: #fff; background: rgba(7, 30, 34, .68); backdrop-filter: blur(12px);
       display: inline-flex; align-items: center; gap: 4px; transition: opacity .3s;
     }
-    .stage.waiting .done-pill { opacity: 1; }
+    .widget.waiting .done-pill { opacity: 1; pointer-events: auto; }
 
     /* ---------- pill card for custom reminders */
     .card {
@@ -97,9 +113,10 @@
     // ----------------------------------------------------------- choreography
     // A dot swells into a glass bead; the orb pops in; the glass stretches upward
     // carrying the orb while the chevron grows into an arrow; the tail catches up.
-    async function posture(stage, waitForTap) {
-      const tube = stage.querySelector(".tube"), orb = stage.querySelector(".orb");
-      const chev = stage.querySelector(".chev"), shaft = stage.querySelector(".shaft");
+    async function posture(root, waitForTap) {
+      const tube = root.querySelector(".tube"), orb = root.querySelector(".orb");
+      const chev = root.querySelector(".chev"), shaft = root.querySelector(".shaft");
+      const cap = root.querySelector(".widget-caption");
       const T = (top, h, w, o = 1) => ({ top: top + "px", height: h + "px", width: w + "px", opacity: o, easing: EASE });
       await Promise.all([
         run(tube, [
@@ -113,6 +130,7 @@
         ], 1900),
         run(chev, [{ opacity: 0, offset: 0 }, { opacity: 0, offset: .32 }, { opacity: 1, offset: .42 }, { opacity: 1, offset: 1 }], 1900),
         run(shaft, [{ strokeDashoffset: 1, offset: 0 }, { strokeDashoffset: 1, offset: .55, easing: EASE }, { strokeDashoffset: 0, offset: .88 }, { strokeDashoffset: 0, offset: 1 }], 1900),
+        run(cap, [{ opacity: 0, transform: "translateY(-4px)", offset: 0 }, { opacity: 0, transform: "translateY(-4px)", offset: .76 }, { opacity: 1, transform: "none", offset: .96 }, { opacity: 1, transform: "none", offset: 1 }], 1900),
       ]);
       await waitForTap(1100);
       await Promise.all([
@@ -120,17 +138,20 @@
         run(tube, [
           { ...T(14, 64, 64), offset: 0 }, { ...T(14, 64, 64), offset: .25 }, { ...T(28, 36, 36), offset: .6 }, { ...T(42, 8, 8, 0), offset: 1 },
         ], 800),
+        run(cap, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-4px)" }], 500),
       ]);
     }
 
     // A glass bead appears, the orb's face blinks twice, then it all shrinks away.
-    async function blink(stage, waitForTap) {
-      const tube = stage.querySelector(".tube"), orb = stage.querySelector(".orb");
-      const eyes = stage.querySelectorAll(".eye");
+    async function blink(root, waitForTap) {
+      const tube = root.querySelector(".tube"), orb = root.querySelector(".orb");
+      const eyes = root.querySelectorAll(".eye");
+      const cap = root.querySelector(".widget-caption");
       const T = (top, s, o = 1) => ({ top: top + "px", height: s + "px", width: s + "px", opacity: o, easing: EASE });
       await Promise.all([
         run(tube, [{ ...T(52, 8, 0), offset: 0 }, { ...T(24, 64), offset: .45 }, { ...T(24, 64), offset: 1 }], 1000),
         run(orb, [{ transform: "scale(0)", opacity: 0, offset: 0 }, { transform: "scale(0)", opacity: 0, offset: .35, easing: SPRING }, { transform: "scale(1)", opacity: 1, offset: .8 }, { transform: "scale(1)", opacity: 1 }], 1000),
+        run(cap, [{ opacity: 0, transform: "translateY(-4px)", offset: 0 }, { opacity: 0, transform: "translateY(-4px)", offset: .3 }, { opacity: 1, transform: "none", offset: .75 }, { opacity: 1, transform: "none", offset: 1 }], 1000),
       ]);
       const blinkFrames = [
         { transform: "scaleY(1)", offset: 0 }, { transform: "scaleY(1)", offset: .12, easing: "ease-in" },
@@ -144,6 +165,7 @@
       await Promise.all([
         run(orb, [{ transform: "scale(1)", opacity: 1, easing: EASE }, { transform: "scale(.4)", opacity: 0, offset: .45 }, { transform: "scale(.4)", opacity: 0 }], 800),
         run(tube, [{ ...T(24, 64), offset: 0 }, { ...T(24, 64), offset: .25 }, { ...T(38, 36), offset: .6 }, { ...T(52, 8, 0), offset: 1 }], 800),
+        run(cap, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-4px)" }], 500),
       ]);
     }
 
@@ -151,13 +173,20 @@
     const FACE = `<svg viewBox="0 0 50 50"><g fill="var(--ink-on-orb)"><ellipse class="eye" cx="18" cy="22" rx="3.6" ry="4.6"/><ellipse class="eye" cx="32" cy="22" rx="3.6" ry="4.6"/></g>
       <path class="stroke" d="M19 32 Q25 36 31 32" style="stroke-width:3"/></svg>`;
 
+    const safeSize = (s) => (s === "small" || s === "large" ? s : "medium");
+
     function widget(r) {
       const kind = r.id === "posture" ? "posture" : "blink";
+      const size = safeSize(r.size);
       const el = document.createElement("div");
-      el.className = `stage ${kind}`;
+      el.className = `widget ${kind} ${size}`;
       el.title = tr(r.title);
-      el.innerHTML = `<div class="tube"><div class="orb">${kind === "posture" ? ARROW : FACE}</div></div>
-        ${r.sticky ? `<button class="done-pill">${icon("check", 13)} ${esc(t("Done"))}</button>` : ""}`;
+      const sub = size === "large" && r.body ? `<span class="widget-sub">${esc(tr(r.body))}</span>` : "";
+      el.innerHTML = `<div class="stage ${kind}"><div class="tube"><div class="orb">${kind === "posture" ? ARROW : FACE}</div></div></div>
+        <div class="widget-footer">
+          <div class="widget-caption">${esc(tr(r.title))}${sub}</div>
+          ${r.sticky ? `<button class="done-pill">${icon("check", 13)} ${esc(t("Done"))}</button>` : ""}
+        </div>`;
       return el;
     }
 
@@ -173,7 +202,7 @@
 
     function card(r) {
       const el = document.createElement("div");
-      el.className = `card ${r.size || "medium"}`;
+      el.className = `card ${safeSize(r.size)}`;
       el.innerHTML = `<div class="icon">${icon(r.icon, r.size === "large" ? 28 : 20)}</div>
         <div class="txt"><div class="t">${esc(tr(r.title))}</div>${r.body ? `<div class="b">${esc(tr(r.body))}</div>` : ""}</div>
         <button class="btn done">${r.sticky ? icon("check", 14) + " " + esc(t("Done")) : esc(t("OK"))}</button>`;

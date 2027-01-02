@@ -775,6 +775,17 @@ fn end_break_windows(app: &AppHandle, delay_ms: u64) {
     });
 }
 
+/// Picks which wellness reminder to preview: 0 (or omitted) = posture, 1 = blink,
+/// 2+ = custom reminder by index.
+fn preview_reminder(w: &settings::Wellness, arg: Option<i64>) -> Option<Reminder> {
+    match arg.unwrap_or(0) {
+        0 => Some(w.posture.clone()),
+        1 => Some(w.blink.clone()),
+        n if n >= 2 => w.custom.get((n - 2) as usize).cloned(),
+        _ => None,
+    }
+}
+
 fn show_reminders(app: &AppHandle, list: Vec<Reminder>) {
     state(app).reminder_queue.lock().unwrap().extend(list);
     if app.get_webview_window("reminders").is_some() {
@@ -1055,8 +1066,10 @@ fn run_action(app: &AppHandle, name: &str, arg: Option<i64>) {
         "test_prebreak" => show_heads_up(app),
         "test_alert" => show_alert(app),
         "test_reminder" => {
-            let r = state(app).core.lock().unwrap().settings.wellness.posture.clone();
-            show_reminders(app, vec![r]);
+            let r = preview_reminder(&state(app).core.lock().unwrap().settings.wellness, arg);
+            if let Some(r) = r {
+                show_reminders(app, vec![r]);
+            }
         }
         "open_settings" => open_settings(app),
         "quit" => {
@@ -2290,7 +2303,22 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{command_allowed, menu_status};
+    use super::{command_allowed, menu_status, preview_reminder, settings};
+
+    #[test]
+    fn preview_reminder_picks_posture_blink_or_custom() {
+        let mut w = settings::Wellness::default();
+        let mut custom = w.posture.clone();
+        custom.id = "c_water".into();
+        custom.title = "Sip water".into();
+        w.custom.push(custom);
+        assert_eq!(preview_reminder(&w, None).map(|r| r.id), Some("posture".into()));
+        assert_eq!(preview_reminder(&w, Some(0)).map(|r| r.id), Some("posture".into()));
+        assert_eq!(preview_reminder(&w, Some(1)).map(|r| r.id), Some("blink".into()));
+        assert_eq!(preview_reminder(&w, Some(2)).map(|r| r.id), Some("c_water".into()));
+        assert!(preview_reminder(&w, Some(3)).is_none());
+        assert!(preview_reminder(&w, Some(-1)).is_none());
+    }
 
     #[test]
     fn only_settings_can_change_things() {

@@ -588,11 +588,12 @@ function initSounds() {
 }
 
 // --------------------------------------------------------------- wellness
-function reminderCard(r, { builtin, onRemove }) {
+function reminderCard(r, { builtin, previewArg, onRemove }) {
   const card = el(`<div class="rem">
     <div class="rem-head">
       ${builtin ? `<span class="icon-badge">${BUILTIN_GLYPH[r.id] || icon(r.icon, 18)}</span>` : `<span class="pick"></span>`}
       ${builtin ? `<div class="title">${esc(t(builtin))}</div>` : `<input type="text" class="title" maxlength="40" value="${esc(tr(r.title))}" placeholder="${esc(t("Title"))}" />`}
+      <button type="button" class="link preview">${esc(t("Preview"))}</button>
       <input type="checkbox" class="switch en" ${r.enabled ? "checked" : ""} />
       ${onRemove ? `<button class="x" title="${esc(t("Delete"))}">${X()}</button>` : ""}
     </div>
@@ -616,20 +617,21 @@ function reminderCard(r, { builtin, onRemove }) {
   on(".sticky", "change", (t) => (r.sticky = t.checked));
   on("input.title", "input", (t) => (r.title = t.value));
   on(".body", "input", (t) => (r.body = t.value));
+  $(".preview", card).onclick = () => action("test_reminder", previewArg);
   if (onRemove) $(".x", card).onclick = onRemove;
   return card;
 }
 
 function initWellness() {
   const b = $("#builtinReminders");
-  b.appendChild(reminderCard(S.wellness.posture, { builtin: "Posture" }));
-  b.appendChild(reminderCard(S.wellness.blink, { builtin: "Blink" }));
+  b.appendChild(reminderCard(S.wellness.posture, { builtin: "Posture", previewArg: 0 }));
+  b.appendChild(reminderCard(S.wellness.blink, { builtin: "Blink", previewArg: 1 }));
 
   const renderCustom = () => {
     const box = $("#customReminders");
     box.innerHTML = "";
     S.wellness.custom.forEach((r, i) =>
-      box.appendChild(reminderCard(r, { onRemove: () => { S.wellness.custom.splice(i, 1); renderCustom(); save(); } }))
+      box.appendChild(reminderCard(r, { previewArg: 2 + i, onRemove: () => { S.wellness.custom.splice(i, 1); renderCustom(); save(); } }))
     );
     $("#customCount").textContent = t("{n} of 5", { n: S.wellness.custom.length });
     $("#addReminder").disabled = S.wellness.custom.length >= 5;
