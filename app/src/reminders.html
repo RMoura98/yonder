@@ -88,11 +88,20 @@
     let queue = []; // {r, sound}: due reminders waiting for the current one to finish
     let folded = [];
 
-    const fit = () => requestAnimationFrame(() => {
+    let shown = false, fitPending = false;
+    const applyFit = () => {
+      fitPending = false;
       if (!active.length && !queue.length && !folded.length) return invoke("fit_window", { width: 0, height: 0 });
       const r = wrap.getBoundingClientRect();
-      invoke("fit_window", { width: Math.ceil(r.width), height: Math.ceil(r.height) });
-    });
+      invoke("fit_window", { width: Math.ceil(r.width), height: Math.ceil(r.height) }).then(() => { shown = true; });
+    };
+    // macOS WKWebView pauses requestAnimationFrame while a window starts hidden,
+    // which would stall the very fit_window call that unhides it.
+    const fit = () => {
+      if (fitPending) return;
+      fitPending = true;
+      shown ? requestAnimationFrame(applyFit) : queueMicrotask(applyFit);
+    };
 
     // ----------------------------------------------------------- choreography
     // A dot swells into a glass bead; the orb pops in; the glass stretches upward

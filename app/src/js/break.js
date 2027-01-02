@@ -99,7 +99,9 @@ async function init() {
   // wait for the screenshot to decode so the first frame matches the desktop exactly
   if (shot) await new Promise((r) => { const i = new Image(); i.onload = i.onerror = r; i.src = shot; });
   document.body.classList.remove("loading");
-  requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.add("open")));
+  const open = () => document.body.classList.add("open");
+  requestAnimationFrame(() => requestAnimationFrame(open));
+  setTimeout(open, 150); // fallback if rAF is throttled on a waking/occluded display
   if (primary && settings.sound_enabled) playSound(settings.sound, settings.volume * 0.8);
   if (userCss) cssWatchStart = setTimeout(watchCustomCss, 2500); // once the controls have faded in
 }
