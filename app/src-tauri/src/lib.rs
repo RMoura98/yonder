@@ -214,8 +214,41 @@ fn monitor_at(app: &AppHandle, pos: Option<(f64, f64)>) -> Option<tauri::Monitor
     app.primary_monitor().ok().flatten().or_else(|| monitors.into_iter().next())
 }
 
+/// On macOS, lets a floating overlay or break window appear on whichever Space is active,
+/// including on top of native macOS Fullscreen Spaces.
+#[allow(unused_variables)]
+fn allow_over_fullscreen(window: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let w = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if let Ok(ns_window) = w.ns_window() {
+                let ns_window = ns_window as *mut objc2::runtime::AnyObject;
+                unsafe {
+                    let behavior: usize = objc2::msg_send![ns_window, collectionBehavior];
+                    // CanJoinAllSpaces (1 << 0) | FullScreenAuxiliary (1 << 8)
+                    let _: () = objc2::msg_send![ns_window, setCollectionBehavior: behavior | (1usize << 0) | (1usize << 8)];
+                }
+            }
+        });
+    }
+}
+
+/// True when a focused break or another clickable overlay is currently open, so closing
+/// one overlay should not un-tuck Settings or hand keyboard focus back yet.
+fn should_keep_focus_tucked(app: &AppHandle, closing_label: &str) -> bool {
+    let st = state(app);
+    let c = st.core.lock().unwrap();
+    let focused_break = c.e.brk.is_some() && !matches!(c.settings.break_style.as_str(), "gentle" | "notify");
+    drop(c);
+    let other_overlay = ["reminders", "prebreak", "alert", "popover"]
+        .iter()
+        .any(|&l| l != closing_label && app.get_webview_window(l).is_some());
+    focused_break || other_overlay
+}
+
 fn floating_window(app: &AppHandle, label: &str, url: &str, w: f64, h: f64) -> Option<WebviewWindow> {
-    WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
+    let win = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title("Yonder")
         .inner_size(w, h)
         .decorations(false)
@@ -230,7 +263,29 @@ fn floating_window(app: &AppHandle, label: &str, url: &str, w: f64, h: f64) -> O
         .focusable(false)
         .visible(false)
         .build()
-        .ok()
+        .ok()?;
+    allow_over_fullscreen(&win);
+    // On macOS, clicking a button in a floating window still activates the app, which
+    // raises a background Settings window. Tuck Settings away while clickable overlays
+    // are open, and restore it behind other windows once the overlay closes.
+    if label != "cursor" {
+        remember_before_focus(app);
+        let handle = app.clone();
+        let mine = label.to_string();
+        win.on_window_event(move |ev| {
+            if let tauri::WindowEvent::Destroyed = ev {
+                let h = handle.clone();
+                let mine = mine.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(150));
+                    if !should_keep_focus_tucked(&h, &mine) {
+                        restore_after_focus(&h);
+                    }
+                });
+            }
+        });
+    }
+    Some(win)
 }
 
 /// Shows a floating window without activating it (no focus steal).
@@ -302,6 +357,12 @@ fn place_top(app: &AppHandle, win: &WebviewWindow, align_right: bool) {
     let scale = m.scale_factor();
     let size = size_on(win, scale, (400, 200));
     let (x, top) = monitors::top_position(rect_of(&m), scale, size, align_right);
+    #[cfg(target_os = "macos")]
+    {
+        let k = if scale > 0.0 { scale } else { 1.0 };
+        let _ = win.set_position(tauri::LogicalPosition::new(x as f64 / k, top as f64 / k));
+    }
+    #[cfg(not(target_os = "macos"))]
     let _ = win.set_position(PhysicalPosition::new(x, top));
 }
 
@@ -430,6 +491,7 @@ fn show_popover(app: &AppHandle, anchor: Option<(f64, f64, f64, f64)>) {
         restore_after_focus(app);
         return;
     };
+    allow_over_fullscreen(&w);
     // Close when it loses focus (a click anywhere else). Ignore a blur that arrives
     // before it ever had focus.
     let had_focus = Arc::new(AtomicBool::new(false));
@@ -447,12 +509,7 @@ fn show_popover(app: &AppHandle, anchor: Option<(f64, f64, f64, f64)>) {
             let h = handle.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(300));
-                let focused_break = {
-                    let st = state(&h);
-                    let c = st.core.lock().unwrap();
-                    c.e.brk.is_some() && !matches!(c.settings.break_style.as_str(), "gentle" | "notify")
-                };
-                if !focused_break {
+                if !should_keep_focus_tucked(&h, "popover") {
                     restore_after_focus(&h);
                 }
             });
@@ -480,6 +537,12 @@ fn place_popover(app: &AppHandle, win: &WebviewWindow) {
     let edge = 4.0 * scale;
     let x = x.clamp(mx + edge, (mx + mw - w - edge).max(mx + edge));
     let y = y.clamp(my, (my + mh - h).max(my));
+    #[cfg(target_os = "macos")]
+    {
+        let k = if scale > 0.0 { scale } else { 1.0 };
+        let _ = win.set_position(tauri::LogicalPosition::new(x / k, y / k));
+    }
+    #[cfg(not(target_os = "macos"))]
     let _ = win.set_position(PhysicalPosition::new(x as i32, y as i32));
 }
 
@@ -656,6 +719,7 @@ fn open_break_window(app: &AppHandle, m: &tauri::Monitor, is_primary: bool, shot
         state(app).snapshots.lock().unwrap().remove(&label);
         return;
     };
+    allow_over_fullscreen(&w);
     state(app).break_wins.lock().unwrap().list.push((label, rect_of(m), is_primary));
     // On macOS, tao's set_position/set_size with Physical coordinates divides by the
     // window's *current* (primary) monitor scale factor instead of the target monitor's

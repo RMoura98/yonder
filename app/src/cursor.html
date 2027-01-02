@@ -51,9 +51,18 @@
     // Past its time, the heads-up leaves, unless the final countdown is about to take over.
     const expired = () => mode === "early" && lastLeft > FINAL + 2 && Date.now() - openedAt > visibleMs;
 
+    let shown = false, fitPending = false;
     const fit = () => {
+      fitPending = false;
       // layout size, not getBoundingClientRect: that one shrinks with the pop-in scale animation
-      invoke("fit_window", { width: Math.ceil(pill.offsetWidth + 41), height: Math.ceil(pill.offsetHeight + 41) });
+      invoke("fit_window", { width: Math.ceil(pill.offsetWidth + 41), height: Math.ceil(pill.offsetHeight + 41) }).then(() => { shown = true; });
+    };
+    // macOS WKWebView pauses requestAnimationFrame while a window starts hidden,
+    // which would stall the very fit_window call that unhides it.
+    const scheduleFit = () => {
+      if (fitPending) return;
+      fitPending = true;
+      shown ? requestAnimationFrame(fit) : queueMicrotask(fit);
     };
     const mmss = (secs) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
     const setMode = (m, left) => {
@@ -63,13 +72,21 @@
       else if (m === "early") label.innerHTML = t("Break in {t}", { t: '<span id="n"></span>' });
       else label.innerHTML = t("Starting break in {n}", { n: `<span id="n">${left}</span>` });
       n = document.getElementById("n");
-      requestAnimationFrame(fit);
+      scheduleFit();
     };
     const close = () => {
       if (closing) return;
       closing = true;
+      let done = false;
+      const destroy = () => {
+        if (done) return;
+        done = true;
+        invoke("fit_window", { width: 0, height: 0 });
+      };
+      // Fallback if WebKit pauses the fade-out animation while the window is occluded.
+      setTimeout(destroy, 400);
       pill.animate([{ opacity: 1 }, { opacity: 0, transform: "scale(.9)" }], { duration: 250, easing: "ease-in", fill: "forwards" })
-        .finished.then(() => invoke("fit_window", { width: 0, height: 0 }));
+        .finished.then(destroy, destroy);
     };
 
     const render = (s) => {
@@ -104,7 +121,7 @@
     // state events come once a second; make sure the heads-up also leaves on time
     setInterval(() => { if (expired()) close(); }, 500);
     // size the window to the pill, which also shows it (it starts hidden to avoid an empty frame)
-    requestAnimationFrame(fit);
+    scheduleFit();
   </script>
 </body>
 </html>

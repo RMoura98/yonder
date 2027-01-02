@@ -116,14 +116,19 @@
 
     let snap = null;
     const close = () => invoke("fit_window", { width: 0, height: 0 });
-    let fitFrame = 0;
+    let shown = false, fitPending = false;
+    const applyFit = () => {
+      fitPending = false;
+      const r = $("#card").getBoundingClientRect();
+      // 16px margin on every side for the shadow
+      invoke("fit_window", { width: Math.ceil(r.width + 32), height: Math.ceil(r.height + 32) }).then(() => { shown = true; });
+    };
+    // macOS WKWebView pauses requestAnimationFrame while a window starts hidden,
+    // which would stall the very fit_window call that unhides it.
     const fit = () => {
-      cancelAnimationFrame(fitFrame);
-      fitFrame = requestAnimationFrame(() => {
-        const r = $("#card").getBoundingClientRect();
-        // 16px margin on every side for the shadow
-        invoke("fit_window", { width: Math.ceil(r.width + 32), height: Math.ceil(r.height + 32) });
-      });
+      if (fitPending) return;
+      fitPending = true;
+      shown ? requestAnimationFrame(applyFit) : queueMicrotask(applyFit);
     };
 
     function render(s) {
